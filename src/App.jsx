@@ -935,6 +935,7 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
   const [authLoading, setAuthLoading] = useState(false);
   const [session, setSession] = useState(null);
   const [myRole, setMyRole] = useState(null);
+  const [pendingApproval, setPendingApproval] = useState(false);
   const [effectiveFacilityId, setEffectiveFacilityId] = useState(null);
   const [staffs, setStaffs] = useState([]);
   const [staffNameInput, setStaffNameInput] = useState("");
@@ -999,6 +1000,14 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
       name = result.name || "スタッフ";
     }
     
+    const { data: settingsCheck } = await supabase.from("facility_settings").select("approved").eq("facility_id", targetFacilityId).maybeSingle();
+    if (settingsCheck && settingsCheck.approved === false) {
+      setPendingApproval(true);
+      setMyRole(targetRole);
+      return;
+    }
+    setPendingApproval(false);
+
     setMyRole(targetRole);
     setEffectiveFacilityId(targetFacilityId);
     setMyName(name);
@@ -1176,6 +1185,17 @@ const loadFacilitySettings = async (facilityId) => {
     if (session) await loadPatients(effectiveFacilityId);
   };
 
+  if (pendingApproval) {
+    return (
+      <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:C.bg,fontFamily:C.font,padding:20}}>
+        <div style={{textAlign:"center",maxWidth:400}}>
+          <p style={{color:C.text,fontSize:16,lineHeight:1.8}}>現在、管理者の承認待ちです。<br/>しばらくお待ちください。</p>
+          <button onClick={handleLogout} style={{marginTop:20,padding:"8px 20px",background:"none",border:`${C.borderW} solid ${C.border}`,borderRadius:8,color:C.muted,fontSize:13,cursor:"pointer",fontFamily:C.font}}>ログアウト</button>
+        </div>
+      </div>
+    );
+  }
+
   // ── LOGIN ─────────────────────────────────────────────────────────────────
   if (phase==="login") {
     const handleAuth = async () => {
@@ -1194,7 +1214,12 @@ const loadFacilitySettings = async (facilityId) => {
       if (authMode==="signup") {
         const res = await supabase.auth.signUp({ email:authEmail, password:authPassword });
         error = res.error;
-        if (!error) { setAuthError("確認メールを送信しました。メールのリンクをクリックしてからログインしてください。"); setAuthMode("login"); setAuthLoading(false); return; }
+        if (!error) {
+          if (res.data.user) {
+            await supabase.from("facility_settings").upsert({ facility_id: res.data.user.id, approved: false }, { onConflict: "facility_id" });
+          }
+          setAuthError("確認メールを送信しました。メールのリンクをクリックしてからログインしてください。"); setAuthMode("login"); setAuthLoading(false); return;
+        }
       } else {
         const res = await supabase.auth.signInWithPassword({ email:authEmail, password:authPassword });
         error = res.error;
