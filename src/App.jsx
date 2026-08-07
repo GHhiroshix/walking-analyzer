@@ -1068,6 +1068,7 @@ const loadFacilitySettings = async (facilityId) => {
     await supabase.auth.signOut();
     setPhase("login"); setPatients([]); setPatientId(null); setPatientName("");
     setChecks({c1:false,c2:false,c3:false,c4:false});
+    setMyRole(null); setPendingApproval(false); setShowSuperAdmin(false); setPendingFacilities([]);
   };
 
   const handleDeleteConfirm = async () => {
