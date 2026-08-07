@@ -936,6 +936,8 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
   const [session, setSession] = useState(null);
   const [myRole, setMyRole] = useState(null);
   const [pendingApproval, setPendingApproval] = useState(false);
+  const [showSuperAdmin, setShowSuperAdmin] = useState(false);
+  const [pendingFacilities, setPendingFacilities] = useState([]);
   const [effectiveFacilityId, setEffectiveFacilityId] = useState(null);
   const [staffs, setStaffs] = useState([]);
   const [staffNameInput, setStaffNameInput] = useState("");
@@ -1000,6 +1002,14 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
       name = result.name || "スタッフ";
     }
     
+    const SUPER_ADMIN_FACILITY_ID = "2744c7ec-3675-4f02-817d-2024de2c5173";
+    if (showSuperAdmin && targetFacilityId === SUPER_ADMIN_FACILITY_ID) {
+      const { data: pending } = await supabase.from("facility_settings").select("facility_id, approved, created_at").eq("approved", false).order("created_at", { ascending: true });
+      setPendingFacilities(pending || []);
+      setMyRole(targetRole);
+      return;
+    }
+
     const { data: settingsCheck } = await supabase.from("facility_settings").select("approved").eq("facility_id", targetFacilityId).maybeSingle();
     if (settingsCheck && settingsCheck.approved === false) {
       setPendingApproval(true);
@@ -1185,6 +1195,30 @@ const loadFacilitySettings = async (facilityId) => {
     if (session) await loadPatients(effectiveFacilityId);
   };
 
+  if (showSuperAdmin && myRole === "admin") {
+    const approveFacility = async (fid) => {
+      await supabase.from("facility_settings").update({ approved: true }).eq("facility_id", fid);
+      setPendingFacilities(prev => prev.filter(f => f.facility_id !== fid));
+    };
+    return (
+      <div style={{minHeight:"100vh",background:C.bg,fontFamily:C.font,padding:20}}>
+        <div style={{maxWidth:500,margin:"40px auto"}}>
+          <h2 style={{color:C.text,fontSize:18,marginBottom:20}}>承認待ちの施設一覧</h2>
+          {pendingFacilities.length===0 && <p style={{color:C.muted,fontSize:14}}>承認待ちの施設はありません。</p>}
+          {pendingFacilities.map(f => (
+            <div key={f.facility_id} style={{padding:14,border:`${C.borderW} solid ${C.border}`,borderRadius:10,marginBottom:10,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div>
+                <div style={{color:C.text,fontSize:13}}>{f.facility_id}</div>
+                <div style={{color:C.muted,fontSize:11,marginTop:4}}>登録日: {new Date(f.created_at).toLocaleDateString("ja-JP")}</div>
+              </div>
+              <button onClick={()=>approveFacility(f.facility_id)} style={{padding:"8px 16px",background:`linear-gradient(135deg,${C.accent},${C.accentDim})`,border:"none",borderRadius:8,color:C.bgSolid,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:C.font}}>承認する</button>
+            </div>
+          ))}
+          <button onClick={handleLogout} style={{marginTop:20,padding:"8px 20px",background:"none",border:`${C.borderW} solid ${C.border}`,borderRadius:8,color:C.muted,fontSize:13,cursor:"pointer",fontFamily:C.font}}>ログアウト</button>
+        </div>
+      </div>
+    );
+  }
   if (pendingApproval) {
     return (
       <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:C.bg,fontFamily:C.font,padding:20}}>
@@ -1259,6 +1293,11 @@ const loadFacilitySettings = async (facilityId) => {
         <div style={{textAlign:"center"}}>
           <button onClick={()=>{setAuthMode(authMode==="login"?"signup":"login");setAuthError(null);}} style={{background:"none",border:"none",color:C.accent,cursor:"pointer",fontSize:13,fontFamily:C.font}}>
             {authMode==="login"?"アカウントをお持ちでない方はこちら →":"ログイン画面に戻る"}
+          </button>
+        </div>
+        <div style={{textAlign:"center",marginTop:16}}>
+          <button onClick={()=>setShowSuperAdmin(true)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:11,fontFamily:C.font,opacity:0.5}}>
+            管理者用
           </button>
         </div>
       </div></div>
