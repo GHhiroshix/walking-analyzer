@@ -46,6 +46,117 @@ const ThemeToggle = ({ toggleTheme, theme }) => (
   </button>
 );
 
+// ── 利用規約・プライバシーポリシー モーダル ──────────────────────────────
+const TERMS_TEXT = `制定日：2026年8月9日
+
+※本文書は運営者が作成した草案であり、専門家（弁護士・行政書士等）によるレビューを経ていません。本格運用・有料化にあたっては、内容を見直したうえで正式に施行します。
+
+第1条（適用）
+本規約は、清水寛（個人事業主として準備中。以下「運営者」）が提供する「歩行動作AI解析アプリ」（以下「本サービス」）の利用条件を定めるものです。本サービスにお申込みいただいた介護施設様（以下「利用施設」）は、本規約に同意のうえ本サービスをご利用いただきます。
+
+第2条（サービス内容）
+本サービスは、介護施設スタッフが利用者の歩行動画をAIで解析し、歩行状態の把握・改善提案を行うためのクラウド型業務支援ツールです。運営者は、本サービスの内容を予告なく変更・追加・廃止することがあります。
+
+第3条（利用登録）
+本サービスの利用を希望する施設は、所定の申込フォームより利用申込みを行い、運営者がこれを承認した場合に利用登録が完了します。
+
+第4条（利用料金）
+本サービスは、現時点では無料で提供しています。ただし、運営者は将来的に本サービスの全部または一部を有料化することがあります。有料化する場合、運営者は利用施設に対し、適用開始の相当期間前に通知します。
+
+第5条（アカウントの管理）
+利用施設は、自らの責任においてログインID・パスワードを管理するものとします。ID・パスワードの管理不十分等により生じた損害の責任は利用施設が負うものとします。
+
+第6条（データの取り扱いに関する責任分担）
+利用施設が本サービスに入力する利用者に関する個人情報について、利用施設は自らが個人情報保護法上の個人情報取扱事業者として、利用者に対する利用目的の説明・同意取得その他必要な対応を行うものとします。
+
+第7条（禁止事項）
+・法令または公序良俗に違反する行為
+・解析結果を医療診断の代替として利用する行為
+・利用者の動画・解析結果を無断でSNS等に投稿する行為
+・本サービスのシステムに不正にアクセスする行為
+
+第8条（免責事項）
+・本サービスの解析結果は参考情報であり、医療診断の代替ではありません
+・解析結果に基づく判断は、利用施設・スタッフ自身の責任で行ってください
+・システム障害等による損害について、運営者は責任を負いません
+
+第9条（規約の変更）
+運営者は、必要と判断した場合、本規約を変更することができます。変更後の規約は本ページ掲載時点から効力を生じます。
+
+第10条（準拠法・管轄裁判所）
+本規約の解釈にあたっては日本法を準拠法とします。紛争が生じた場合には、大阪地方裁判所を第一審の専属的合意管轄裁判所とします。
+
+お問い合わせ
+運営者：清水寛　メール：s.hiroshix@gmail.com`;
+
+const PRIVACY_TEXT = `制定日：2026年8月9日
+
+※本文書は運営者が作成した草案であり、専門家（弁護士・行政書士等）によるレビューを経ていません。要介護者の情報を取り扱うサービスの性質上、本格運用前に専門家の確認を受けることを予定しています。
+
+1. 事業者情報
+運営者：清水寛（個人事業主として準備中）
+所在地：大阪府大阪市城東区古市
+連絡先：s.hiroshix@gmail.com
+
+2. 取得する情報
+・アカウント情報：登録施設担当者のメールアドレス、施設名等
+・利用者データ：施設スタッフが入力する利用者の氏名・歩行動画・解析結果等
+・歩行動画は解析のためAnthropicのサーバーに送信され、解析後は削除されます
+
+3. 利用目的
+・本サービスの提供・維持・改善のため
+・施設からのお問い合わせへの対応のため
+・サービス内容の変更等のご連絡のため
+
+4. 第三者提供
+・歩行動画はAI解析のためAnthropicのサーバーに送信されます（Anthropicのプライバシーポリシーが適用されます）
+・解析結果データはSupabase, Inc.のサーバーに保存されます
+・それ以外の第三者への提供は行いません
+
+5. 外部委託先（クラウドサービス）
+・Anthropic, Inc.（AI解析）
+・Supabase, Inc.（データ保存）
+・Vercel Inc.（アプリホスティング）
+
+6. 安全管理措置
+施設ごとのデータアクセス制御、通信の暗号化、アクセス権限の管理等、技術的・組織的な安全管理措置を講じています。
+
+7. 保存期間・削除
+利用施設が退会された場合、または利用者データを削除された場合、当該データを復元不能な形で完全に削除します。
+
+8. Cookie等の利用
+本サービスは、ログイン状態の維持等のためにCookieを使用します。広告配信や第三者による行動追跡を目的としたCookieは使用していません。
+
+9. プライバシーポリシーの変更
+本ポリシーの内容は、法令の改正等に応じて、予告なく変更されることがあります。
+
+10. お問い合わせ窓口
+運営者：清水寛　メール：s.hiroshix@gmail.com`;
+
+function LegalModal({ type, onClose, C }) {
+  const isTerms = type === "terms";
+  const title = isTerms ? "利用規約" : "プライバシーポリシー";
+  const text = isTerms ? TERMS_TEXT : PRIVACY_TEXT;
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.8)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:2000,padding:"16px"}}>
+      <div style={{width:"100%",maxWidth:600,maxHeight:"85vh",display:"flex",flexDirection:"column",background:C.panel,borderRadius:16,border:`${C.borderW} solid ${C.border}`,overflow:"hidden"}}>
+        <div style={{padding:"16px 20px",borderBottom:`${C.borderW} solid ${C.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}}>
+          <div style={{fontSize:16,fontWeight:900,color:C.text}}>{title}</div>
+          <button onClick={onClose} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:20,padding:"0 4px",fontFamily:C.font}}>✕</button>
+        </div>
+        <div style={{flex:1,overflowY:"auto",padding:"16px 20px",WebkitOverflowScrolling:"touch"}}>
+          {text.split("\n").map((line, i) => (
+            <p key={i} style={{fontSize:12,fontWeight:line.startsWith("第")||line.match(/^[0-9]+\./)?"700":"400",color:C.text,lineHeight:1.8,margin:"0 0 6px 0"}}>{line || "\u00a0"}</p>
+          ))}
+        </div>
+        <div style={{padding:"12px 20px",borderTop:`${C.borderW} solid ${C.border}`,flexShrink:0}}>
+          <button onClick={onClose} style={{width:"100%",padding:"12px",background:C.accent,border:"none",borderRadius:10,color:C.bgSolid,fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:C.font}}>閉じる</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const GlassOrbs = () => (
   <div style={{position:"fixed",inset:0,pointerEvents:"none",zIndex:0,overflow:"hidden"}}>
     <div style={{position:"absolute",width:300,height:300,borderRadius:"50%",background:"radial-gradient(circle, rgba(57,224,176,0.2) 0%, transparent 70%)",top:-80,left:-80,filter:"blur(40px)"}}/>
@@ -937,6 +1048,7 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
   const [myRole, setMyRole] = useState(null);
   const [pendingApproval, setPendingApproval] = useState(false);
   const [showSuperAdmin, setShowSuperAdmin] = useState(false);
+  const [legalModal, setLegalModal] = useState(null);
   const [pendingFacilities, setPendingFacilities] = useState([]);
   const [effectiveFacilityId, setEffectiveFacilityId] = useState(null);
   const [staffs, setStaffs] = useState([]);
@@ -1301,6 +1413,11 @@ const loadFacilitySettings = async (facilityId) => {
             管理者用
           </button>
         </div>
+        <div style={{textAlign:"center",marginTop:20,paddingBottom:8,display:"flex",justifyContent:"center",gap:20}}>
+          <button onClick={()=>setLegalModal("terms")} style={{background:"none",border:"none",color:C.mutedLight,cursor:"pointer",fontSize:11,fontFamily:C.font,textDecoration:"underline"}}>利用規約</button>
+          <button onClick={()=>setLegalModal("privacy")} style={{background:"none",border:"none",color:C.mutedLight,cursor:"pointer",fontSize:11,fontFamily:C.font,textDecoration:"underline"}}>プライバシーポリシー</button>
+        </div>
+      {legalModal&&<LegalModal type={legalModal} onClose={()=>setLegalModal(null)} C={C}/>}
       </div></div>
     );
   }
