@@ -172,7 +172,7 @@ async function getShareToken(patientId) {
 }
 async function createShareToken(patientId, facilityId) {
   const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + 30);
+  expiresAt.setDate(expiresAt.getDate() + 90);
   const { data, error } = await supabase.from("share_tokens").insert({ patient_id: patientId, facility_id: facilityId, expires_at: expiresAt.toISOString() }).select("token").single();
   if (error) { console.error(error); return null; }
   return data.token;
