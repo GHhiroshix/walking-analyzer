@@ -666,6 +666,33 @@ const DeleteDialog = ({
   );
 };
 
+// ── ナビゲーションバー（全画面共通） ─────────────────────────────────────────
+const NavBar = ({ back, onBack, forward, onForward, C }) => (
+  <div style={{
+    display: "flex", alignItems: "center", justifyContent: "space-between",
+    padding: "10px 0", marginBottom: 16,
+    borderBottom: `1px solid ${C.border}33`,
+  }}>
+    {back ? (
+      <button onClick={onBack} style={{
+        display: "flex", alignItems: "center", gap: 4,
+        background: "none", border: "none",
+        color: C.muted, cursor: "pointer",
+        fontSize: 13, padding: "4px 0",
+        fontFamily: C.font,
+      }}>← {back}</button>
+    ) : <div />}
+    {forward ? (
+      <button onClick={onForward} style={{
+        display: "flex", alignItems: "center", gap: 4,
+        background: "none", border: "none",
+        color: C.accent, cursor: "pointer",
+        fontSize: 13, padding: "4px 0",
+        fontFamily: C.font, fontWeight: 700,
+      }}>{forward} →</button>
+    ) : <div />}
+  </div>
+);
 
 export default function WalkingVideoAnalyzer() {
 const shareMatch = window.location.pathname.match(/^\/share\/(.+)$/);
@@ -1049,6 +1076,8 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
   const [pendingApproval, setPendingApproval] = useState(false);
   const [showSuperAdmin, setShowSuperAdmin] = useState(false);
   const [legalModal, setLegalModal] = useState(null);
+  const [signupStep, setSignupStep] = useState(1);
+  const [facilityNameInput, setFacilityNameInput] = useState("");
   const [pendingFacilities, setPendingFacilities] = useState([]);
   const [effectiveFacilityId, setEffectiveFacilityId] = useState(null);
   const [staffs, setStaffs] = useState([]);
@@ -1363,9 +1392,9 @@ const loadFacilitySettings = async (facilityId) => {
         error = res.error;
         if (!error) {
           if (res.data.user) {
-            await supabase.from("facility_settings").upsert({ facility_id: res.data.user.id, approved: false }, { onConflict: "facility_id" });
+            await supabase.from("facility_settings").upsert({ facility_id: res.data.user.id, facility_name: facilityNameInput.trim(), approved: false }, { onConflict: "facility_id" });
           }
-          setAuthError("確認メールを送信しました。メールのリンクをクリックしてからログインしてください。"); setAuthMode("login"); setAuthLoading(false); return;
+          setAuthError("確認メールを送信しました。メールのリンクをクリックしてからログインしてください。"); setAuthMode("login"); setSignupStep(1); setFacilityNameInput(""); setAuthLoading(false); return;
         }
       } else {
         const res = await supabase.auth.signInWithPassword({ email:authEmail, password:authPassword });
@@ -1390,33 +1419,126 @@ const loadFacilitySettings = async (facilityId) => {
     };
     return (
       <div style={wrap}><GlassOrbs/>{phase!=="consent"&&<ThemeToggle toggleTheme={toggleTheme} theme={theme}/>}<div style={maxW}>
-        <div style={{paddingTop:60,marginBottom:32,textAlign:"center"}}>
-          <div style={{display:"inline-flex",gap:6,alignItems:"center",background:"rgba(57,224,176,0.12)",border:`1px solid rgba(57,224,176,0.25)`,borderRadius:100,padding:"5px 14px",marginBottom:20,fontSize:10,color:C.accent,letterSpacing:3,fontWeight:700}}>🎬 VIDEO GAIT ANALYSIS</div>
-          <h1 style={{fontSize:26,fontWeight:900,lineHeight:1.3,margin:0,color:C.text}}>{authMode==="login"?"施設ログイン":"施設アカウント登録"}</h1>
-          <p style={{color:C.muted,marginTop:10,fontSize:13}}>{authMode==="login"?"メールアドレスとパスワードでログイン":"メールアドレスと設定したいパスワードを入力してアカウント作成ボタンを押してください"}</p>
-        </div>
-        {authError&&<div style={{background:authError.includes("確認メール")?"rgba(57,224,176,0.12)":"rgba(255,77,109,0.12)",border:`1px solid ${authError.includes("確認メール")?"rgba(57,224,176,0.3)":"rgba(255,77,109,0.3)"}`,borderRadius:10,padding:"10px 14px",marginBottom:16,fontSize:13,color:authError.includes("確認メール")?C.accent:C.red}}>{authError}</div>}
-        <div style={{display:"flex",flexDirection:"column",gap:10,marginBottom:16}}>
-          <input value={authEmail} onChange={e=>setAuthEmail(e.target.value)} placeholder="メールアドレス" type="email" style={{background:"rgba(255,255,255,0.07)",border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"13px 14px",color:C.text,fontSize:14,fontFamily:C.font,outline:"none"}}/>
-          <input value={authPassword} onChange={e=>setAuthPassword(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleAuth()} placeholder="パスワード（8文字以上）" type="password" style={{background:"rgba(255,255,255,0.07)",border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"13px 14px",color:C.text,fontSize:14,fontFamily:C.font,outline:"none"}}/>
-        </div>
-        <button onClick={handleAuth} disabled={authLoading||!authEmail.trim()||!authPassword.trim()} style={{width:"100%",padding:"14px",background:authEmail.trim()&&authPassword.trim()?`linear-gradient(135deg,${C.accent},${C.accentDim})`:"rgba(255,255,255,0.1)",border:"none",borderRadius:12,color:authEmail.trim()&&authPassword.trim()?C.bgSolid:C.muted,fontSize:15,fontWeight:700,cursor:"pointer",transition:"all 0.2s",fontFamily:C.font,marginBottom:14,boxShadow:authEmail.trim()&&authPassword.trim()?`0 4px 24px rgba(57,224,176,0.3)`:"none"}}>
-          {authLoading?"処理中...":authMode==="login"?"ログイン →":"アカウントを作成 →"}
-        </button>
-        <div style={{textAlign:"center"}}>
-          <button onClick={()=>{setAuthMode(authMode==="login"?"signup":"login");setAuthError(null);}} style={{background:"none",border:"none",color:C.accent,cursor:"pointer",fontSize:13,fontFamily:C.font}}>
-            {authMode==="login"?"アカウントをお持ちでない方はこちら →":"ログイン画面に戻る"}
-          </button>
-        </div>
-        <div style={{textAlign:"center",marginTop:16}}>
-          <button onClick={()=>setShowSuperAdmin(true)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:11,fontFamily:C.font,opacity:0.5}}>
-            管理者用
-          </button>
-        </div>
-        <div style={{textAlign:"center",marginTop:20,paddingBottom:8,display:"flex",justifyContent:"center",gap:20}}>
-          <button onClick={()=>setLegalModal("terms")} style={{background:"none",border:"none",color:C.mutedLight,cursor:"pointer",fontSize:11,fontFamily:C.font,textDecoration:"underline"}}>利用規約</button>
-          <button onClick={()=>setLegalModal("privacy")} style={{background:"none",border:"none",color:C.mutedLight,cursor:"pointer",fontSize:11,fontFamily:C.font,textDecoration:"underline"}}>プライバシーポリシー</button>
-        </div>
+        {authMode==="login" ? (
+          <>
+            <div style={{paddingTop:60,marginBottom:32,textAlign:"center"}}>
+              <div style={{display:"inline-flex",gap:6,alignItems:"center",background:"rgba(57,224,176,0.12)",border:`1px solid rgba(57,224,176,0.25)`,borderRadius:100,padding:"5px 14px",marginBottom:20,fontSize:10,color:C.accent,letterSpacing:3,fontWeight:700}}>🎬 VIDEO GAIT ANALYSIS</div>
+              <h1 style={{fontSize:26,fontWeight:900,lineHeight:1.3,margin:0,color:C.text}}>施設ログイン</h1>
+              <p style={{color:C.muted,marginTop:10,fontSize:13}}>メールアドレスとパスワードでログイン</p>
+            </div>
+            {authError&&<div style={{background:authError.includes("確認メール")?"rgba(57,224,176,0.12)":"rgba(255,77,109,0.12)",border:`1px solid ${authError.includes("確認メール")?"rgba(57,224,176,0.3)":"rgba(255,77,109,0.3)"}`,borderRadius:10,padding:"10px 14px",marginBottom:16,fontSize:13,color:authError.includes("確認メール")?C.accent:C.red}}>{authError}</div>}
+            <div style={{display:"flex",flexDirection:"column",gap:10,marginBottom:16}}>
+              <input value={authEmail} onChange={e=>setAuthEmail(e.target.value)} placeholder="メールアドレス" type="email" style={{background:"rgba(255,255,255,0.07)",border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"13px 14px",color:C.text,fontSize:14,fontFamily:C.font,outline:"none"}}/>
+              <input value={authPassword} onChange={e=>setAuthPassword(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleAuth()} placeholder="パスワード（8文字以上）" type="password" style={{background:"rgba(255,255,255,0.07)",border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"13px 14px",color:C.text,fontSize:14,fontFamily:C.font,outline:"none"}}/>
+            </div>
+            <button onClick={handleAuth} disabled={authLoading||!authEmail.trim()||!authPassword.trim()} style={{width:"100%",padding:"14px",background:authEmail.trim()&&authPassword.trim()?`linear-gradient(135deg,${C.accent},${C.accentDim})`:"rgba(255,255,255,0.1)",border:"none",borderRadius:12,color:authEmail.trim()&&authPassword.trim()?C.bgSolid:C.muted,fontSize:15,fontWeight:700,cursor:"pointer",transition:"all 0.2s",fontFamily:C.font,marginBottom:14,boxShadow:authEmail.trim()&&authPassword.trim()?`0 4px 24px rgba(57,224,176,0.3)`:"none"}}>
+              {authLoading?"処理中...":"ログイン →"}
+            </button>
+            <div style={{textAlign:"center",marginBottom:8}}>
+              <button onClick={()=>{setAuthMode("signup");setSignupStep(1);setAuthError(null);setFacilityNameInput("");setAuthEmail("");setAuthPassword("");}} style={{background:"none",border:"none",color:C.accent,cursor:"pointer",fontSize:13,fontFamily:C.font}}>
+                新規登録はこちら →
+              </button>
+            </div>
+            <div style={{textAlign:"center",marginTop:8}}>
+              <button onClick={()=>setShowSuperAdmin(true)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:11,fontFamily:C.font,opacity:0.5}}>管理者用</button>
+            </div>
+            <div style={{textAlign:"center",marginTop:20,paddingBottom:8,display:"flex",justifyContent:"center",gap:20}}>
+              <button onClick={()=>setLegalModal("terms")} style={{background:"none",border:"none",color:C.mutedLight,cursor:"pointer",fontSize:11,fontFamily:C.font,textDecoration:"underline"}}>利用規約</button>
+              <button onClick={()=>setLegalModal("privacy")} style={{background:"none",border:"none",color:C.mutedLight,cursor:"pointer",fontSize:11,fontFamily:C.font,textDecoration:"underline"}}>プライバシーポリシー</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={{paddingTop:40,marginBottom:28,textAlign:"center"}}>
+              <div style={{display:"inline-flex",gap:6,alignItems:"center",background:"rgba(57,224,176,0.12)",border:`1px solid rgba(57,224,176,0.25)`,borderRadius:100,padding:"5px 14px",marginBottom:16,fontSize:10,color:C.accent,letterSpacing:3,fontWeight:700}}>🎬 VIDEO GAIT ANALYSIS</div>
+              <h1 style={{fontSize:24,fontWeight:900,margin:0,color:C.text}}>新規施設登録</h1>
+              <p style={{color:C.muted,marginTop:8,fontSize:12}}>3ステップで登録完了</p>
+              <div style={{display:"flex",justifyContent:"center",gap:8,marginTop:16}}>
+                {[1,2,3].map(s=>(
+                  <div key={s} style={{display:"flex",alignItems:"center",gap:8}}>
+                    <div style={{width:28,height:28,borderRadius:"50%",background:signupStep>=s?C.accent:C.surface,border:`2px solid ${signupStep>=s?C.accent:C.border}`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:700,color:signupStep>=s?C.bgSolid:C.muted}}>{signupStep>s?"✓":s}</div>
+                    {s<3&&<div style={{width:24,height:2,background:signupStep>s?C.accent:C.border}}/>}
+                  </div>
+                ))}
+              </div>
+              <div style={{marginTop:8,fontSize:11,color:C.muted}}>
+                {signupStep===1?"Step 1：施設名を入力":signupStep===2?"Step 2：メールアドレスを入力":"Step 3：パスワードを設定"}
+              </div>
+            </div>
+            {authError&&<div style={{background:"rgba(255,77,109,0.12)",border:`1px solid rgba(255,77,109,0.3)`,borderRadius:10,padding:"10px 14px",marginBottom:16,fontSize:13,color:C.red}}>{authError}</div>}
+            {signupStep===1&&(
+              <div style={{display:"flex",flexDirection:"column",gap:12}}>
+                <div style={{background:C.surface,borderRadius:12,padding:"16px",fontSize:13,color:C.mutedLight,lineHeight:1.6}}>
+                  🏥 介護施設・デイサービスなどの施設名を入力してください
+                </div>
+                <input
+                  value={facilityNameInput}
+                  onChange={e=>setFacilityNameInput(e.target.value)}
+                  onKeyDown={e=>e.key==="Enter"&&facilityNameInput.trim()&&setSignupStep(2)}
+                  placeholder="例：〇〇介護老人保健施設"
+                  type="text"
+                  autoFocus
+                  style={{background:"rgba(255,255,255,0.07)",border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"13px 14px",color:C.text,fontSize:14,fontFamily:C.font,outline:"none"}}
+                />
+                <button onClick={()=>facilityNameInput.trim()&&setSignupStep(2)} disabled={!facilityNameInput.trim()} style={{width:"100%",padding:"14px",background:facilityNameInput.trim()?`linear-gradient(135deg,${C.accent},${C.accentDim})`:"rgba(255,255,255,0.1)",border:"none",borderRadius:12,color:facilityNameInput.trim()?C.bgSolid:C.muted,fontSize:15,fontWeight:700,cursor:facilityNameInput.trim()?"pointer":"not-allowed",fontFamily:C.font}}>
+                  次へ →
+                </button>
+              </div>
+            )}
+            {signupStep===2&&(
+              <div style={{display:"flex",flexDirection:"column",gap:12}}>
+                <div style={{background:C.surface,borderRadius:12,padding:"12px 16px",fontSize:13,color:C.mutedLight}}>
+                  🏥 {facilityNameInput}
+                </div>
+                <input
+                  value={authEmail}
+                  onChange={e=>setAuthEmail(e.target.value)}
+                  onKeyDown={e=>e.key==="Enter"&&authEmail.trim()&&setSignupStep(3)}
+                  placeholder="メールアドレス"
+                  type="email"
+                  autoFocus
+                  style={{background:"rgba(255,255,255,0.07)",border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"13px 14px",color:C.text,fontSize:14,fontFamily:C.font,outline:"none"}}
+                />
+                <button onClick={()=>authEmail.trim()&&setSignupStep(3)} disabled={!authEmail.trim()} style={{width:"100%",padding:"14px",background:authEmail.trim()?`linear-gradient(135deg,${C.accent},${C.accentDim})`:"rgba(255,255,255,0.1)",border:"none",borderRadius:12,color:authEmail.trim()?C.bgSolid:C.muted,fontSize:15,fontWeight:700,cursor:authEmail.trim()?"pointer":"not-allowed",fontFamily:C.font}}>
+                  次へ →
+                </button>
+                <button onClick={()=>setSignupStep(1)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,fontFamily:C.font,textAlign:"center"}}>← 戻る</button>
+              </div>
+            )}
+            {signupStep===3&&(
+              <div style={{display:"flex",flexDirection:"column",gap:12}}>
+                <div style={{background:C.surface,borderRadius:12,padding:"12px 16px",fontSize:13,color:C.mutedLight}}>
+                  🏥 {facilityNameInput}　📧 {authEmail}
+                </div>
+                <input
+                  value={authPassword}
+                  onChange={e=>setAuthPassword(e.target.value)}
+                  onKeyDown={e=>e.key==="Enter"&&handleAuth()}
+                  placeholder="パスワード（8文字以上）"
+                  type="password"
+                  autoFocus
+                  style={{background:"rgba(255,255,255,0.07)",border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"13px 14px",color:C.text,fontSize:14,fontFamily:C.font,outline:"none"}}
+                />
+                <div style={{fontSize:11,color:C.muted,lineHeight:1.6,padding:"0 4px"}}>
+                  ※ 登録後、確認メールが送信されます。メール内のリンクをクリックしてからログインしてください。
+                </div>
+                <button onClick={handleAuth} disabled={authLoading||!authPassword.trim()||authPassword.trim().length<8} style={{width:"100%",padding:"14px",background:authPassword.trim().length>=8?`linear-gradient(135deg,${C.accent},${C.accentDim})`:"rgba(255,255,255,0.1)",border:"none",borderRadius:12,color:authPassword.trim().length>=8?C.bgSolid:C.muted,fontSize:15,fontWeight:700,cursor:authPassword.trim().length>=8?"pointer":"not-allowed",fontFamily:C.font,boxShadow:authPassword.trim().length>=8?`0 4px 24px rgba(57,224,176,0.3)`:"none"}}>
+                  {authLoading?"処理中...":"アカウントを作成 →"}
+                </button>
+                <button onClick={()=>setSignupStep(2)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,fontFamily:C.font,textAlign:"center"}}>← 戻る</button>
+              </div>
+            )}
+            <div style={{textAlign:"center",marginTop:20}}>
+              <button onClick={()=>{setAuthMode("login");setSignupStep(1);setAuthError(null);}} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,fontFamily:C.font}}>
+                ← ログイン画面に戻る
+              </button>
+            </div>
+            <div style={{textAlign:"center",marginTop:16,paddingBottom:8,display:"flex",justifyContent:"center",gap:20}}>
+              <button onClick={()=>setLegalModal("terms")} style={{background:"none",border:"none",color:C.mutedLight,cursor:"pointer",fontSize:11,fontFamily:C.font,textDecoration:"underline"}}>利用規約</button>
+              <button onClick={()=>setLegalModal("privacy")} style={{background:"none",border:"none",color:C.mutedLight,cursor:"pointer",fontSize:11,fontFamily:C.font,textDecoration:"underline"}}>プライバシーポリシー</button>
+            </div>
+          </>
+        )}
       {legalModal&&<LegalModal type={legalModal} onClose={()=>setLegalModal(null)} C={C}/>}
       </div></div>
     );
@@ -1498,8 +1620,14 @@ const loadFacilitySettings = async (facilityId) => {
     };
     return (
       <div style={wrap}><GlassOrbs/>{phase!=="consent"&&<ThemeToggle toggleTheme={toggleTheme} theme={theme}/>}<div style={maxW}>
-        <div style={{paddingTop:40,marginBottom:24}}>
-          <button onClick={()=>setHistoryDetail(null)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,padding:0,marginBottom:20,fontFamily:C.font}}>← 履歴一覧に戻る</button>
+        <div style={{paddingTop:16,marginBottom:24}}>
+          <NavBar
+            back="履歴一覧"
+            onBack={()=>setHistoryDetail(null)}
+            forward="新しく測定"
+            onForward={()=>{setPatientId(historyPatient.id);setPatientName(historyPatient.name);setPatientAgeGroup(historyPatient.age_group||"");setPatientHistory(historyPatient.history||[]);setPhase("upload");}}
+            C={C}
+          />
           <div style={{fontSize:11,color:C.muted,marginBottom:4}}>{formatDate(h.date)}</div>
           <h2 style={{fontSize:20,fontWeight:900,margin:0,color:C.text}}>{h.summary}</h2>
         </div>
@@ -1524,8 +1652,12 @@ const loadFacilitySettings = async (facilityId) => {
     const hist = historyPatient.history || [];
     return (
       <div style={wrap}><GlassOrbs/>{phase!=="consent"&&<ThemeToggle toggleTheme={toggleTheme} theme={theme}/>}<div style={maxW}>
-       <div style={{paddingTop:40,marginBottom:24}}>
-          <button onClick={()=>{setPhase("userSelect");setHistoryPatient(null);}} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,padding:0,marginBottom:20,fontFamily:C.font}}>← 利用者選択に戻る</button>
+       <div style={{paddingTop:16,marginBottom:24}}>
+          <NavBar
+            back="利用者選択"
+            onBack={()=>{setPhase("userSelect");setHistoryPatient(null);}}
+            C={C}
+          />
           <div>
             <h2 style={{fontSize:22,fontWeight:900,margin:"0 0 2px 0",color:C.text}}>{historyPatient.name}</h2>
             <p style={{color:C.muted,fontSize:12,margin:"0 0 12px 0"}}>{hist.length}回の測定履歴</p>
@@ -1757,8 +1889,12 @@ const loadFacilitySettings = async (facilityId) => {
 
     return (
       <div style={wrap}><GlassOrbs/>{phase!=="consent"&&<ThemeToggle toggleTheme={toggleTheme} theme={theme}/>}<div style={maxW}>
-        <div style={{paddingTop:40,marginBottom:24}}>
-          <button onClick={()=>{setPhase("historyList");setReportMonth(null);}} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,padding:0,marginBottom:20,fontFamily:C.font}}>← 測定履歴に戻る</button>
+        <div style={{paddingTop:16,marginBottom:24}}>
+          <NavBar
+            back="測定履歴"
+            onBack={()=>{setPhase("historyList");setReportMonth(null);}}
+            C={C}
+          />
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
             <div>
               <h2 style={{fontSize:22,fontWeight:900,margin:0,color:C.text}}>{historyPatient.name} の月次レポート</h2>
@@ -1887,8 +2023,12 @@ const loadFacilitySettings = async (facilityId) => {
 
     return (
       <div style={wrap}><GlassOrbs/>{phase!=="consent"&&<ThemeToggle toggleTheme={toggleTheme} theme={theme}/>}<div style={maxW}>
-        <div style={{paddingTop:40,marginBottom:24}}>
-          <button onClick={()=>setPhase("userSelect")} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,padding:0,marginBottom:20,fontFamily:C.font}}>← 利用者選択に戻る</button>
+        <div style={{paddingTop:16,marginBottom:24}}>
+          <NavBar
+            back="利用者選択"
+            onBack={()=>setPhase("userSelect")}
+            C={C}
+          />
           <h2 style={{fontSize:22,fontWeight:900,margin:0,color:C.text}}>施設全体の月次サマリー</h2>
           <p style={{color:C.muted,fontSize:13,marginTop:8}}>{y}年{parseInt(mo)}月 ／ 測定のあった利用者 {withData.length}名 ／ 全{results.length}名</p>
         </div>
@@ -2038,8 +2178,12 @@ const loadFacilitySettings = async (facilityId) => {
           session={session}
           loadStaffs={loadStaffs}
         />
-        <div style={{paddingTop:40,marginBottom:28}}>
-          <button onClick={()=>setPhase("consent")} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,padding:0,marginBottom:20,fontFamily:C.font}}>← 同意画面に戻る</button>
+        <div style={{paddingTop:16,marginBottom:28}}>
+          <NavBar
+            back="同意確認"
+            onBack={()=>setPhase("consent")}
+            C={C}
+          />
           <div style={{display:"flex",flexDirection:"column",gap:10}}>
             <h2 style={{fontSize:22,fontWeight:900,margin:0,color:C.text}}>利用者を選択</h2>
             <p style={{color:C.muted,fontSize:13,margin:0}}>初回の方は新規登録、2回目以降の方は名前を選んでください</p>
@@ -2222,8 +2366,12 @@ const isOverdue = daysSinceLastMeasurement !== null && daysSinceLastMeasurement 
   if (phase==="upload") {
     return (
       <div style={wrap}><GlassOrbs/>{phase!=="consent"&&<ThemeToggle toggleTheme={toggleTheme} theme={theme}/>}<div style={maxW}>
-        <div style={{paddingTop:40,marginBottom:20}}>
-          <button onClick={()=>setPhase("userSelect")} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:13,padding:0,marginBottom:16,fontFamily:C.font}}>← 利用者選択に戻る</button>
+        <div style={{paddingTop:16,marginBottom:20}}>
+          <NavBar
+            back="利用者選択"
+            onBack={()=>setPhase("userSelect")}
+            C={C}
+          />
           <div style={{display:"flex",alignItems:"center",gap:10}}>
             <div style={{width:36,height:36,borderRadius:"50%",background:C.accent+"1a",border:`1px solid ${C.accent}33`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:16}}>👤</div>
             <div><div style={{fontWeight:700,fontSize:15}}>{patientName}</div><div style={{fontSize:11,color:C.muted}}>{patientHistory.length>0?`${patientHistory.length+1}回目の測定`:"初回測定"}</div></div>
@@ -2330,24 +2478,18 @@ const isOverdue = daysSinceLastMeasurement !== null && daysSinceLastMeasurement 
       openPrintWindow(html);
     };
     return (
-      <div style={wrap}><GlassOrbs/>{phase!=="consent"&&<ThemeToggle toggleTheme={toggleTheme} theme={theme}/>}<div style={maxW}><div style={{paddingTop:32}}>
-        {/* ヘッダー：測定履歴へ戻るボタン追加 */}
-        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
-          <div style={{display:"flex",alignItems:"center",gap:8}}>
-            <div style={{width:28,height:28,borderRadius:"50%",background:C.accent+"1a",border:`1px solid ${C.accent}33`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:14}}>👤</div>
-            <span style={{fontWeight:700,color:C.text}}>{patientName}</span>
-            <span style={{fontSize:11,color:C.muted}}>— {patientHistory.length}回目 / {formatDate(patientHistory[0]?.date)}</span>
-          </div>
-          <div style={{display:"flex",gap:6}}>
-            <button
-              onClick={()=>{setHistoryPatient({id:patientId,name:patientName,history:patientHistory});setPhase("historyList");}}
-              style={{padding:"6px 12px",background:C.surface,border:`${C.borderW} solid ${C.border}`,borderRadius:8,color:C.mutedLight,fontSize:12,cursor:"pointer",fontFamily:C.font,whiteSpace:"nowrap"}}
-            >📋 測定履歴</button>
-            <button
-              onClick={()=>{setPhase("userSelect");}}
-              style={{padding:"6px 12px",background:C.surface,border:`${C.borderW} solid ${C.border}`,borderRadius:8,color:C.mutedLight,fontSize:12,cursor:"pointer",fontFamily:C.font,whiteSpace:"nowrap"}}
-            >👤 利用者選択</button>
-          </div>
+      <div style={wrap}><GlassOrbs/>{phase!=="consent"&&<ThemeToggle toggleTheme={toggleTheme} theme={theme}/>}<div style={maxW}><div style={{paddingTop:16}}>
+        <NavBar
+          back="測定履歴"
+          onBack={()=>{setHistoryPatient({id:patientId,name:patientName,history:patientHistory});setPhase("historyList");}}
+          forward="利用者選択"
+          onForward={()=>setPhase("userSelect")}
+          C={C}
+        />
+        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:16}}>
+          <div style={{width:28,height:28,borderRadius:"50%",background:C.accent+"1a",border:`1px solid ${C.accent}33`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:14}}>👤</div>
+          <span style={{fontWeight:700,color:C.text}}>{patientName}</span>
+          <span style={{fontSize:11,color:C.muted}}>— {patientHistory.length}回目 / {formatDate(patientHistory[0]?.date)}</span>
         </div>
 
         <div style={{background:C.surface,border:`${C.borderW} solid ${C.border}`,borderRadius:20,padding:"28px 20px",marginBottom:12,display:"flex",flexDirection:"column",alignItems:"center"}}>
