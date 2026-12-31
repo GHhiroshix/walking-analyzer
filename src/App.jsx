@@ -1,6 +1,36 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { supabase } from "./supabase.js";
 
+// メールアドレス入力の正規化: 全角英数字・全角記号を半角にし、
+// 前後およびアドレス内の空白（半角・全角）を取り除く。
+// 例: 「s_hiroshix@yahoo.co. jp」→「s_hiroshix@yahoo.co.jp」
+function normalizeEmail(value) {
+  return String(value ?? "")
+    .normalize("NFKC")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+}
+
+function isValidEmailFormat(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+// パスワード再設定メールのエラーを、原因が分かる日本語に変換する
+function passwordResetErrorMessage(error) {
+  const code = String(error?.code ?? "");
+  const message = String(error?.message ?? "").toLowerCase();
+  if (code === "validation_failed" || code === "email_address_invalid" || message.includes("invalid email") || message.includes("invalid format")) {
+    return "メールアドレスの形式が正しくありません。入力内容を確認してください。";
+  }
+  if (error?.status === 429 || code.includes("rate_limit") || message.includes("rate limit") || message.includes("too many")) {
+    return "短時間に何度も送信されたため、少し待ってからもう一度お試しください。";
+  }
+  if (message.includes("redirect")) {
+    return "再設定リンクの戻り先設定に問題があります。運営者にお問い合わせください。";
+  }
+  return "再設定メールを送信できませんでした。時間をおいて、もう一度お試しください。";
+}
+
 
 const LIGHT = {
   bg: "linear-gradient(135deg, #f5f0e8 0%, #ede8df 40%, #f0ebe2 70%, #e8e3da 100%)",
@@ -523,7 +553,7 @@ const StaffManager = ({
           </select>
           <button onClick={async()=>{
             if(!localName.trim()||!localEmail.trim()) return;
-            const created = await createStaff(session.user.id, localName.trim(), localEmail.trim(), localRole);
+            const created = await createStaff(session.user.id, localName.trim(), normalizeEmail(localEmail), localRole);
             if (!created) { alert("スタッフを追加できませんでした。通信状態を確認して、もう一度お試しください。"); return; }
             setLocalName(""); setLocalEmail(""); setLocalRole("staff");
             await loadStaffs(session.user.id);
@@ -1313,10 +1343,13 @@ const loadFacilitySettings = async (facilityId) => {
   // ── LOGIN ─────────────────────────────────────────────────────────────────
   if (phase==="login") {
     const handleAuth = async () => {
-      if (!authEmail.trim()||!authPassword.trim()) return;
+      const email = normalizeEmail(authEmail);
+      if (!email||!authPassword.trim()) return;
+      if (!isValidEmailFormat(email)) { setAuthError("メールアドレスの形式が正しくありません。入力内容を確認してください。"); return; }
+      setAuthEmail(email);
       setAuthLoading(true); setAuthError(null);
       if (authMode==="login") {
-        const lockStatus = await checkLoginLock(authEmail.trim());
+        const lockStatus = await checkLoginLock(email);
         if (lockStatus.locked) {
           const minutes = Math.ceil(lockStatus.remainingSeconds / 60);
           setAuthError(`ログイン試行回数が多いため、一時的にロックされています。約${minutes}分後に再度お試しください。`);
@@ -1326,7 +1359,7 @@ const loadFacilitySettings = async (facilityId) => {
       }
       let error;
       if (authMode==="signup") {
-        const res = await supabase.auth.signUp({ email:authEmail, password:authPassword });
+        const res = await supabase.auth.signUp({ email, password:authPassword });
         error = res.error;
         if (!error) {
           if (res.data.user) {
@@ -1335,12 +1368,12 @@ const loadFacilitySettings = async (facilityId) => {
           setAuthError("確認メールを送信しました。メールのリンクをクリックしてからログインしてください。"); setAuthMode("login"); setSignupStep(1); setFacilityNameInput(""); setAuthLoading(false); return;
         }
       } else {
-        const res = await supabase.auth.signInWithPassword({ email:authEmail, password:authPassword });
+        const res = await supabase.auth.signInWithPassword({ email, password:authPassword });
         error = res.error;
         if (!error) {
-          await resetLoginFailure(authEmail.trim());
+          await resetLoginFailure(email);
         } else {
-          const failResult = await recordLoginFailure(authEmail.trim());
+          const failResult = await recordLoginFailure(email);
           if (failResult.locked) {
             setAuthError("ログイン試行回数が5回を超えたため、30分間ロックされました。");
             setAuthLoading(false);
@@ -1356,11 +1389,14 @@ const loadFacilitySettings = async (facilityId) => {
       setAuthLoading(false);
     };
     const handlePasswordReset = async () => {
-      if (!authEmail.trim()) { setAuthError("パスワード再設定メールを送るため、メールアドレスを入力してください。"); return; }
+      const email = normalizeEmail(authEmail);
+      if (!email) { setAuthError("パスワード再設定メールを送るため、メールアドレスを入力してください。"); return; }
+      if (!isValidEmailFormat(email)) { setAuthError("メールアドレスの形式が正しくありません。入力内容を確認してください。"); return; }
+      setAuthEmail(email);
       setAuthLoading(true); setAuthError(null);
-      const { error } = await supabase.auth.resetPasswordForEmail(authEmail.trim(), { redirectTo: window.location.origin });
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin });
       setAuthLoading(false);
-      if (error) { setAuthError("再設定メールを送信できませんでした。時間をおいて、もう一度お試しください。"); return; }
+      if (error) { setAuthError(passwordResetErrorMessage(error)); return; }
       setAuthError("確認メールを送信しました。パスワード再設定用のリンクから新しいパスワードを設定してください。");
     };
     return (
