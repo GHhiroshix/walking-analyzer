@@ -90,6 +90,7 @@ export async function analyzeVideoPose(videoUrl, { tapX = null, onProgress = () 
     const ctx = canvas.getContext("2d");
 
     const frames = [];
+    let detectErrors = 0; let lastDetectError = null;
     const thumbnails = [];
     let lastTimestamp = -1;
     for (let i = 0; i < count; i++) {
@@ -111,14 +112,18 @@ export async function analyzeVideoPose(videoUrl, { tapX = null, onProgress = () 
             }
           }
         }
-      } catch {
+      } catch (e) {
         landmarks = null; // 1フレームの失敗で全体を止めない
+        detectErrors++; lastDetectError = e;
       }
       frames.push({ t, landmarks });
       if (thumbnails.length < 6 && i % Math.ceil(count / 6) === 0) {
         thumbnails.push({ time: t, b64: canvas.toDataURL("image/jpeg", 0.6).split(",")[1] });
       }
       onProgress(Math.round(((i + 1) / count) * 100));
+    }
+    if (detectErrors === count && count > 0) {
+      throw new Error("骨格検出が全フレームで失敗しました" + (lastDetectError && lastDetectError.message ? "（" + lastDetectError.message + "）" : ""));
     }
     return { frames, width: vw, height: vh, duration, thumbnails };
   } finally {

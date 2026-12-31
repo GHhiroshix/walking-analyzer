@@ -80,7 +80,6 @@ async function reserveQuota(supabase, facilityId) {
       .update({
         monthly_analysis_count: decision.nextCount,
         analysis_month: decision.month,
-        updated_at: new Date().toISOString(),
       })
       .eq('facility_id', facilityId)
       .eq('approved', true);
@@ -105,7 +104,7 @@ async function releaseQuota(supabase, facilityId, month, nextCount) {
   if (!month || !Number.isInteger(nextCount) || nextCount < 1) return;
   await supabase
     .from('facility_settings')
-    .update({ monthly_analysis_count: nextCount - 1, updated_at: new Date().toISOString() })
+    .update({ monthly_analysis_count: nextCount - 1 })
     .eq('facility_id', facilityId)
     .eq('analysis_month', month)
     .eq('monthly_analysis_count', nextCount);
@@ -125,22 +124,26 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: '不正なリクエストです' });
   }
 
+  let stage = '初期化';
   try {
     const supabase = createClient(
       process.env.VITE_SUPABASE_URL,
       process.env.SUPABASE_SERVICE_ROLE_KEY,
       { auth: { autoRefreshToken: false, persistSession: false } }
     );
+    stage = 'ログイン確認';
     const { data: userData, error: userError } = await supabase.auth.getUser(token);
     if (userError || !userData || !userData.user) {
       return res.status(403).json({ error: 'ログイン情報が無効です。再度ログインしてください。' });
     }
+    stage = '施設の特定';
     const facilityId = await resolveFacilityId(supabase, userData.user);
 
     if (!checkRateLimit(facilityId)) {
       return res.status(429).json({ error: '短時間に操作が集中しています。1分ほど待ってから再度お試しください。' });
     }
 
+    stage = action === 'check' ? '承認・回数の確認' : action === 'reserve' ? '回数の予約' : '回数の返却';
     if (action === 'release') {
       await releaseQuota(supabase, facilityId, month, nextCount);
       return res.status(200).json({ ok: true });
@@ -173,7 +176,8 @@ export default async function handler(req, res) {
       analysis_usage: { monthly_analysis_count: decision.nextCount, analysis_month: decision.month },
     });
   } catch (error) {
-    console.error('解析APIエラー', error);
-    return res.status(500).json({ error: '解析に失敗しました。しばらく待ってから再度お試しください。' });
+    console.error('解析APIエラー', stage, error);
+    const code = error && (error.code || error.status) ? `（${error.code || error.status}）` : '';
+    return res.status(500).json({ error: `解析に失敗しました（${stage}でエラー${code}）。しばらく待ってから再度お試しください。` });
   }
 }

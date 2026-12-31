@@ -1226,7 +1226,7 @@ const loadFacilitySettings = async (facilityId) => {
     try {
       // 1. サーバー側で承認・回数を確認（この時点では回数は増えない）
       setProgressLabel("解析の可否を確認中...");
-      await quotaCall("check");
+      await quotaCall("check").catch(e => { throw new Error("承認・回数の確認で失敗しました: " + e.message); });
 
       // 2. ブラウザ内で骨格解析（動画は外に出さない）
       setProgressLabel("骨格を解析中...（初回はモデルの読み込みに時間がかかります）");
@@ -1235,7 +1235,7 @@ const loadFacilitySettings = async (facilityId) => {
         await analyzeVideoPose(videoUrl, {
           tapX: tapTargetXRef.current,
           onProgress: (pct) => setProgress(Math.round(pct * 0.85)),
-        });
+        }).catch(e => { throw new Error("骨格解析で失敗しました: " + (e && e.message ? e.message : e)); });
       setFrames(thumbnails);
 
       // 3. 品質ゲート: 撮影条件が悪い場合は数値を出さず撮り直し案内（回数も消費しない）
@@ -1254,7 +1254,7 @@ const loadFacilitySettings = async (facilityId) => {
       setProgressLabel("結果をまとめています...");
       setProgress(90);
       const resultData = buildRuleBasedResult(metrics, quality, patientHistory);
-      const reserved = await quotaCall("reserve");
+      const reserved = await quotaCall("reserve").catch(e => { throw new Error("回数の予約で失敗しました: " + e.message); });
       if (reserved.analysis_usage) {
         setFacilitySettings(prev => ({ ...prev, monthly_analysis_count: reserved.analysis_usage.monthly_analysis_count, analysis_month: reserved.analysis_usage.analysis_month }));
       }
