@@ -25,3 +25,20 @@ export function decideQuota(settings, now = new Date()) {
   }
   return { allowed: true, used, month, nextCount: used + 1 };
 }
+
+// サーバー用キーの種類を判定する（値そのものは扱わない・出さない）。
+// service_role でないキー（anon等）だとRLSに弾かれて 42501 になるため、
+// 設定ミスを画面で分かるようにする。
+export function serviceKeyKind(key) {
+  if (!key) return 'missing';
+  if (key.startsWith('sb_secret_')) return 'service_role';
+  if (key.startsWith('sb_publishable_')) return 'anon';
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+      if (payload && typeof payload.role === 'string') return payload.role;
+    } catch { /* 判定できない形式はそのまま使ってみる */ }
+  }
+  return 'unknown';
+}

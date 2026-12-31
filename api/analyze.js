@@ -5,6 +5,23 @@ import { createClient } from '@supabase/supabase-js';
 // このファイル単体で動く形にした。変更時は _analyzeCore.mjs（テスト用）も合わせること。
 const FREE_MONTHLY_LIMIT = 10;
 
+// サーバー用キーの種類を判定する（値そのものは扱わない・出さない）。
+// service_role でないキー（anon等）だとRLSに弾かれて 42501 になるため、
+// 設定ミスを画面で分かるようにする。
+function serviceKeyKind(key) {
+  if (!key) return 'missing';
+  if (key.startsWith('sb_secret_')) return 'service_role';
+  if (key.startsWith('sb_publishable_')) return 'anon';
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+      if (payload && typeof payload.role === 'string') return payload.role;
+    } catch { /* 判定できない形式はそのまま使ってみる */ }
+  }
+  return 'unknown';
+}
+
 function currentMonthKey(now = new Date()) {
   const jst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
   return `${jst.getUTCFullYear()}-${String(jst.getUTCMonth() + 1).padStart(2, '0')}`;
@@ -126,9 +143,18 @@ export default async function handler(req, res) {
 
   let stage = '初期化';
   try {
+    const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
+    const kind = serviceKeyKind(serviceKey);
+    if (!supabaseUrl || kind === 'missing') {
+      return res.status(500).json({ error: 'サーバー設定エラー: SupabaseのURLまたはサーバー用キーが未設定です（Vercelの環境変数を確認してください）。' });
+    }
+    if (kind !== 'service_role' && kind !== 'unknown') {
+      return res.status(500).json({ error: `サーバー設定エラー: SUPABASE_SERVICE_ROLE_KEY に ${kind} キーが入っています。Supabaseの service_role キーに差し替えてください。` });
+    }
     const supabase = createClient(
-      process.env.VITE_SUPABASE_URL,
-      process.env.SUPABASE_SERVICE_ROLE_KEY,
+      supabaseUrl,
+      serviceKey,
       { auth: { autoRefreshToken: false, persistSession: false } }
     );
     stage = 'ログイン確認';
