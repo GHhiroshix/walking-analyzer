@@ -87,7 +87,7 @@ const TERMS_TEXT = `制定日：2026年8月9日
 本規約の解釈にあたっては日本法を準拠法とします。紛争が生じた場合には、大阪地方裁判所を第一審の専属的合意管轄裁判所とします。
 
 お問い合わせ
-運営者：清水寛　メール：s.hiroshix@gmail.com`;
+運営者：清水寛　メール：west.welfaresoft@gmail.com`;
 
 const PRIVACY_TEXT = `制定日：2026年8月9日
 
@@ -96,7 +96,7 @@ const PRIVACY_TEXT = `制定日：2026年8月9日
 1. 事業者情報
 運営者：清水寛（個人事業主として準備中）
 所在地：大阪府大阪市城東区古市
-連絡先：s.hiroshix@gmail.com
+連絡先：west.welfaresoft@gmail.com
 
 2. 取得する情報
 ・アカウント情報：登録施設担当者のメールアドレス、施設名等
@@ -131,7 +131,7 @@ const PRIVACY_TEXT = `制定日：2026年8月9日
 本ポリシーの内容は、法令の改正等に応じて、予告なく変更されることがあります。
 
 10. お問い合わせ窓口
-運営者：清水寛　メール：s.hiroshix@gmail.com`;
+運営者：清水寛　メール：west.welfaresoft@gmail.com`;
 
 function LegalModal({ type, onClose, C }) {
   const isTerms = type === "terms";
