@@ -139,7 +139,7 @@ function LegalModal({ type, onClose, C }) {
   const text = isTerms ? TERMS_TEXT : PRIVACY_TEXT;
   return (
     <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.8)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:2000,padding:"16px"}}>
-      <div style={{width:"100%",maxWidth:600,maxHeight:"85vh",display:"flex",flexDirection:"column",background:C.panel,borderRadius:16,border:`${C.borderW} solid ${C.border}`,overflow:"hidden"}}>
+      <div style={{width:"100%",maxWidth:600,maxHeight:"85vh",display:"flex",flexDirection:"column",background:C.bgSolid,borderRadius:16,border:`${C.borderW} solid ${C.border}`,overflow:"hidden"}}>
         <div style={{padding:"16px 20px",borderBottom:`${C.borderW} solid ${C.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}}>
           <div style={{fontSize:16,fontWeight:900,color:C.text}}>{title}</div>
           <button onClick={onClose} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:20,padding:"0 4px",fontFamily:C.font}}>✕</button>
@@ -200,7 +200,8 @@ async function getPatientHistory(patientId) {
 async function saveAnalysis(patientId, facilityId, record, fullResult) {
   const resultText = JSON.stringify({ ...record, ...fullResult });
   const { error } = await supabase.from("gait_analyses").insert({ patient_id: patientId, facility_id: facilityId, result_text: resultText });
-  if (error) console.error(error);
+  if (error) { console.error(error); return false; }
+  return true;
 }
 async function deletePatient(patientId) {
   const { error } = await supabase.from("patients").delete().eq("id", patientId);
@@ -233,7 +234,8 @@ function canAnalyze(settings) {
 
 async function upsertFacilitySettings(facilityId, alertThreshold, noMeasurementDays) {
   const { error } = await supabase.from("facility_settings").upsert({ facility_id: facilityId, alert_threshold: alertThreshold, no_measurement_days: noMeasurementDays, updated_at: new Date().toISOString() }, { onConflict: "facility_id" });
-  if (error) console.error(error);
+  if (error) { console.error(error); return false; }
+  return true;
 }
 
 async function getStaffs(facilityId) {
@@ -315,13 +317,18 @@ function printScoreColor(score) {
   return score >= 75 ? "#1a6640" : score >= 50 ? "#b55a00" : "#c0151f";
 }
 
+// 印刷HTMLへ差し込む値のエスケープ（利用者名・AI出力経由のXSS防止）
+function escapeHtml(v) {
+  return String(v ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+
 // ── 印刷HTML生成（共通関数）──────────────────────────────────────────────────
 function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
   const sc = printScoreColor(result.score);
   const scBg = result.score >= 75 ? "#e8f5ee" : result.score >= 50 ? "#fff4e5" : "#fdecea";
 
   let html = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">
-<title>歩行解析レポート - ${patientName}</title>
+<title>歩行解析レポート - ${escapeHtml(patientName)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Kosugi+Maru&display=swap" rel="stylesheet">
 <style>
   body { font-family:'Kosugi Maru',sans-serif; color:#1a1a1a; background:#f7f4ef; margin:0; padding:24px; }
@@ -345,11 +352,11 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
   html += `<div style="border-bottom:3px solid ${sc};padding-bottom:14px;margin-bottom:20px;display:flex;justify-content:space-between;align-items:flex-end;">
     <div>
       <div style="font-size:11px;color:#888;letter-spacing:2px;margin-bottom:4px;">VIDEO GAIT ANALYSIS REPORT</div>
-      <div style="font-size:26px;font-weight:900;color:#1a1a1a;">${patientName}</div>
+      <div style="font-size:26px;font-weight:900;color:#1a1a1a;">${escapeHtml(patientName)}</div>
     </div>
     <div style="text-align:right;font-size:12px;color:#666;line-height:1.8;">
-      <div>${dateStr}</div>
-      <div>${measureNo}回目の測定</div>
+      <div>${escapeHtml(dateStr)}</div>
+      <div>${escapeHtml(measureNo)}回目の測定</div>
     </div>
   </div>`;
 
@@ -357,12 +364,12 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
   html += `<div class="section" style="background:${scBg};border:2px solid ${sc};">
     <div style="display:flex;align-items:center;gap:24px;">
       <div style="text-align:center;min-width:90px;">
-        <div style="font-size:64px;font-weight:900;color:${sc};font-family:monospace;line-height:1;">${result.score}</div>
+        <div style="font-size:64px;font-weight:900;color:${sc};font-family:monospace;line-height:1;">${escapeHtml(result.score)}</div>
         <div style="font-size:11px;color:#888;letter-spacing:2px;margin-top:2px;">GAIT SCORE</div>
       </div>
       <div style="flex:1;border-left:4px solid ${sc};padding-left:18px;">
-        <div style="font-size:18px;font-weight:900;margin-bottom:8px;color:#1a1a1a;">${result.summary}</div>
-        ${result.progress ? `<div style="font-size:13px;color:#2c5f8a;padding:10px 12px;background:#e8f0fb;border-radius:8px;border-left:4px solid #3b82f6;line-height:1.7;">💬 ${result.progress}</div>` : ""}
+        <div style="font-size:18px;font-weight:900;margin-bottom:8px;color:#1a1a1a;">${escapeHtml(result.summary)}</div>
+        ${result.progress ? `<div style="font-size:13px;color:#2c5f8a;padding:10px 12px;background:#e8f0fb;border-radius:8px;border-left:4px solid #3b82f6;line-height:1.7;">💬 ${escapeHtml(result.progress)}</div>` : ""}
       </div>
     </div>
   </div>`;
@@ -371,9 +378,9 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
   if (result.aids && result.aids.detected && result.aids.detected.length > 0) {
     html += `<div class="section" style="background:#eef4ff;border:1px solid #93c5fd;">
       <div class="label" style="color:#1d4ed8;">🦯 補助具・手すり</div>
-      <div style="font-size:16px;font-weight:700;color:#1e3a5f;margin-bottom:8px;">${result.aids.detected.join("、")}</div>
-      ${result.aids.usage ? `<div style="font-size:13px;color:#333;margin-bottom:6px;line-height:1.7;"><b>使い方：</b>${fixTerms(result.aids.usage)}</div>` : ""}
-      ${result.aids.recommendation ? `<div style="font-size:13px;color:#333;line-height:1.7;"><b>アドバイス：</b>${fixTerms(result.aids.recommendation)}</div>` : ""}
+      <div style="font-size:16px;font-weight:700;color:#1e3a5f;margin-bottom:8px;">${result.aids.detected.map(escapeHtml).join("、")}</div>
+      ${result.aids.usage ? `<div style="font-size:13px;color:#333;margin-bottom:6px;line-height:1.7;"><b>使い方：</b>${escapeHtml(fixTerms(result.aids.usage))}</div>` : ""}
+      ${result.aids.recommendation ? `<div style="font-size:13px;color:#333;line-height:1.7;"><b>アドバイス：</b>${escapeHtml(fixTerms(result.aids.recommendation))}</div>` : ""}
     </div>`;
   }
 
@@ -381,8 +388,8 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
   if (result.gait && result.gait.speed) {
     html += `<div class="section" style="background:#f0faf4;border:1px solid #a7f3d0;">
       <div class="label">🚶 歩行速度</div>
-      <div style="font-size:32px;font-weight:900;color:#1a6640;font-family:monospace;margin-bottom:8px;">${result.gait.speed}</div>
-      ${result.gait.speedComment ? `<div style="font-size:14px;color:#333;line-height:1.7;">${result.gait.speedComment}</div>` : ""}
+      <div style="font-size:32px;font-weight:900;color:#1a6640;font-family:monospace;margin-bottom:8px;">${escapeHtml(result.gait.speed)}</div>
+      ${result.gait.speedComment ? `<div style="font-size:14px;color:#333;line-height:1.7;">${escapeHtml(result.gait.speedComment)}</div>` : ""}
     </div>`;
   }
 
@@ -392,7 +399,7 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
       <div class="label">📊 歩行指標</div>
       <table><tbody>
         ${[["歩行リズム",result.gait.cadence],["歩幅",result.gait.stride],["体幹・姿勢",result.gait.posture],["腕振り",result.gait.armSwing],["足のクリアランス",result.gait.footClearance]]
-          .map(([l,v])=>`<tr><td>${l}</td><td style="font-weight:700;color:#1a1a1a;">${v}</td></tr>`).join("")}
+          .map(([l,v])=>`<tr><td>${escapeHtml(l)}</td><td style="font-weight:700;color:#1a1a1a;">${escapeHtml(v)}</td></tr>`).join("")}
       </tbody></table>
     </div>`;
   }
@@ -405,8 +412,8 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
         const bc = issue.severity==="high"?"#dc2626":issue.severity==="medium"?"#d97706":"#16a34a";
         const bg = issue.severity==="high"?"#fff5f5":issue.severity==="medium"?"#fffbf0":"#f0fff4";
         return `<div class="issue" style="background:${bg};border-color:${bc};">
-          <div style="font-size:15px;font-weight:900;margin-bottom:6px;color:#1a1a1a;">${issue.title}</div>
-          <div style="font-size:13px;color:#444;line-height:1.7;">${issue.detail}</div>
+          <div style="font-size:15px;font-weight:900;margin-bottom:6px;color:#1a1a1a;">${escapeHtml(issue.title)}</div>
+          <div style="font-size:13px;color:#444;line-height:1.7;">${escapeHtml(issue.detail)}</div>
         </div>`;
       }).join("")}
     </div>`;
@@ -418,8 +425,8 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
       <div class="label">🏃 体操メニュー</div>
       ${result.exercises.map(ex => `
         <div class="ex">
-          <div style="font-size:16px;font-weight:900;color:#065f46;margin-bottom:6px;">${ex.name}
-            <span style="font-size:12px;color:#666;font-weight:400;">（${ex.target} ／ ${ex.duration}）</span>
+          <div style="font-size:16px;font-weight:900;color:#065f46;margin-bottom:6px;">${escapeHtml(ex.name)}
+            <span style="font-size:12px;color:#666;font-weight:400;">（${escapeHtml(ex.target)} ／ ${escapeHtml(ex.duration)}）</span>
           </div>
           ${ex.steps.map((s,j)=>{
             const st=s||"";
@@ -430,9 +437,9 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
                        st.includes("腕")||st.includes("手を")?"🙆":
                        st.includes("深呼吸")||st.includes("息を")||st.includes("呼吸")?"🌬️":
                        st.includes("歩")||st.includes("ウォーク")?"🚶":"▶️";
-            return `<div class="ex-step"><span style="font-size:16px;margin-right:6px;">${icon}</span><span style="display:inline-block;min-width:20px;height:20px;border-radius:50%;background:#d1fae5;color:#065f46;font-size:11px;font-weight:800;text-align:center;line-height:20px;margin-right:8px;">${j+1}</span>${s}</div>`;
+            return `<div class="ex-step"><span style="font-size:16px;margin-right:6px;">${icon}</span><span style="display:inline-block;min-width:20px;height:20px;border-radius:50%;background:#d1fae5;color:#065f46;font-size:11px;font-weight:800;text-align:center;line-height:20px;margin-right:8px;">${j+1}</span>${escapeHtml(s)}</div>`;
           }).join("")}
-          <div style="font-size:13px;color:#065f46;font-weight:700;margin-top:8px;padding:8px 10px;background:#d1fae5;border-radius:6px;">✓ 効果：${ex.effect}</div>
+          <div style="font-size:13px;color:#065f46;font-weight:700;margin-top:8px;padding:8px 10px;background:#d1fae5;border-radius:6px;">✓ 効果：${escapeHtml(ex.effect)}</div>
         </div>`).join("")}
     </div>`;
   }
@@ -441,7 +448,7 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
   if (result.lifestyle && result.lifestyle.length > 0) {
     html += `<div class="section">
       <div class="label">💡 生活アドバイス</div>
-      ${result.lifestyle.map((tip,i)=>`<div class="tip">${i+1}. ${tip}</div>`).join("")}
+      ${result.lifestyle.map((tip,i)=>`<div class="tip">${i+1}. ${escapeHtml(tip)}</div>`).join("")}
     </div>`;
   }
 
@@ -511,7 +518,8 @@ const StaffManager = ({
           </select>
           <button onClick={async()=>{
             if(!localName.trim()||!localEmail.trim()) return;
-            await createStaff(session.user.id, localName.trim(), localEmail.trim(), localRole);
+            const created = await createStaff(session.user.id, localName.trim(), localEmail.trim(), localRole);
+            if (!created) { alert("スタッフを追加できませんでした。通信状態を確認して、もう一度お試しください。"); return; }
             setLocalName(""); setLocalEmail(""); setLocalRole("staff");
             await loadStaffs(session.user.id);
           }} style={{padding:"10px",background:`linear-gradient(135deg,${C.accent},${C.accentDim})`,border:"none",borderRadius:8,color:C.bgSolid,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:C.font}}>
@@ -530,7 +538,7 @@ const StaffManager = ({
             <input type="number" min="1" max="365" value={noMeasurementDays} onChange={e=>setNoMeasurementDays(Number(e.target.value))} disabled={myRole!=="admin"} style={{width:50,background:"transparent",border:`1px solid ${theme==="dark"?"rgba(0,0,0,0.3)":"rgba(255,255,255,0.3)"}`,borderRadius:6,padding:"4px 8px",color:"inherit",fontSize:13,fontFamily:C.font,textAlign:"center"}}/>
             <span>日以上ないとアラート</span>
           </div>
-          {myRole==="admin"&&<button onClick={async()=>{await upsertFacilitySettings(session.user.id, alertThreshold, noMeasurementDays); alert("保存しました！");}} style={{marginTop:10,padding:"7px 14px",background:`linear-gradient(135deg,${C.accent},${C.accentDim})`,border:"none",borderRadius:8,color:C.bgSolid,fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:C.font}}>保存</button>}
+          {myRole==="admin"&&<button onClick={async()=>{const ok = await upsertFacilitySettings(session.user.id, alertThreshold, noMeasurementDays); alert(ok ? "保存しました！" : "保存できませんでした。通信状態を確認して、もう一度お試しください。");}} style={{marginTop:10,padding:"7px 14px",background:`linear-gradient(135deg,${C.accent},${C.accentDim})`,border:"none",borderRadius:8,color:C.bgSolid,fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:C.font}}>保存</button>}
         </div>
         <div style={{fontSize:11,color:C.muted,letterSpacing:2,marginBottom:10}}>登録済みスタッフ</div>
         {staffs.length===0?(
@@ -546,7 +554,8 @@ const StaffManager = ({
                 </div>
                 <button onClick={async()=>{
                   if(!window.confirm(`${s.name}を削除しますか？`)) return;
-                  await deleteStaff(s.id);
+                  const ok = await deleteStaff(s.id);
+                  if (!ok) { alert("削除できませんでした。通信状態を確認して、もう一度お試しください。"); return; }
                   await loadStaffs(session.user.id);
                 }} style={{background:"transparent",border:`1px solid ${C.red}44`,borderRadius:6,color:C.red,fontSize:11,cursor:"pointer",padding:"5px 10px",fontFamily:C.font}}>削除</button>
               </div>
@@ -568,7 +577,7 @@ const DeleteDialog = ({
   if (!confirm) return null;
   return (
     <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",backdropFilter:"blur(12px)",WebkitBackdropFilter:"blur(12px)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000,padding:"0 16px"}}>
-      <div style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:16,padding:"24px",width:"100%",maxWidth:340}}>
+      <div style={{background:C.bgSolid,border:`${C.borderW} solid ${C.border}`,borderRadius:16,padding:"24px",width:"100%",maxWidth:340}}>
         <div style={{fontSize:18,marginBottom:12,textAlign:"center"}}>{confirm.type==="patient"?"🗑️":"📋"}</div>
         <div style={{fontWeight:700,fontSize:15,marginBottom:8,textAlign:"center",color:C.text}}>{confirm.type==="patient"?"利用者を削除しますか？":"履歴を削除しますか？"}</div>
         <div style={{fontSize:13,color:C.muted,textAlign:"center",marginBottom:20,lineHeight:1.6}}>
@@ -986,6 +995,7 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
 
   const [phase, setPhase] = useState("loading");
   const [authMode, setAuthMode] = useState("login");
+  const [recoveryMode, setRecoveryMode] = useState(false);
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [authError, setAuthError] = useState(null);
@@ -1045,6 +1055,7 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
   const [showSummaryMonthPicker, setShowSummaryMonthPicker] = useState(false);
   const [noteInput, setNoteInput] = useState("");
   const [myName, setMyName] = useState("");
+  const [saveWarning, setSaveWarning] = useState(null);
   const videoRef = useRef(null);
   const fileInputRef = useRef(null);
   const tapTargetXRef = useRef(null);
@@ -1070,8 +1081,9 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
       return;
     }
 
-    const { data: settingsCheck } = await supabase.from("facility_settings").select("approved").eq("facility_id", targetFacilityId).maybeSingle();
-    if (settingsCheck && settingsCheck.approved === false) {
+    const { data: settingsCheck, error: settingsError } = await supabase.from("facility_settings").select("approved").eq("facility_id", targetFacilityId).maybeSingle();
+    // fail-closed: 設定行が無い・取得エラー・未承認のいずれも承認待ち扱い
+    if (settingsError || !settingsCheck || settingsCheck.approved !== true) {
       setPendingApproval(true);
       setMyRole(targetRole);
       return;
@@ -1093,8 +1105,9 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
     const timeout = setTimeout(() => {
       setPhase(current => current === "loading" ? "login" : current);
     }, 3000);
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s);
+      if (event === "PASSWORD_RECOVERY") { setRecoveryMode(true); setPhase("login"); return; }
       if (s) { setPhase("consent"); initUserData(s.user.id, s.user.email); } else { setPhase("login"); }
     });
     supabase.auth.getSession().then(({ data: { session: s } }) => {
@@ -1133,8 +1146,8 @@ const loadFacilitySettings = async (facilityId) => {
 
   const handleDeleteConfirm = async () => {
     if (!deleteConfirm) return;
-    if (deleteConfirm.type==="patient") { await deletePatient(deleteConfirm.id); }
-    else { await deletePatientHistory(deleteConfirm.id); }
+    const ok = deleteConfirm.type==="patient" ? await deletePatient(deleteConfirm.id) : await deletePatientHistory(deleteConfirm.id);
+    if (!ok) window.alert("削除できませんでした。通信状態を確認して、もう一度お試しください。");
     setDeleteConfirm(null);
     if (session) await loadPatients(effectiveFacilityId);};
 
@@ -1230,7 +1243,8 @@ const loadFacilitySettings = async (facilityId) => {
         const parsedFixed = { ...parsed, summary: fixTerms(parsed.summary), progress: fixTerms(parsed.progress), aids: parsed.aids ? { ...parsed.aids, detected: (parsed.aids.detected||[]).map(fixTerms), usage: fixTerms(parsed.aids.usage), recommendation: fixTerms(parsed.aids.recommendation) } : parsed.aids, gait: parsed.gait ? Object.fromEntries(Object.entries(parsed.gait).map(([k,v])=>[k,fixTerms(v)])) : parsed.gait, issues: (parsed.issues||[]).map(iss=>({...iss, title:fixTerms(iss.title), detail:fixTerms(iss.detail)})), exercises: (parsed.exercises||[]).map(ex=>({...ex, name:fixTerms(ex.name), target:fixTerms(ex.target), effect:fixTerms(ex.effect), steps:(ex.steps||[]).map(fixTerms)})), lifestyle: (parsed.lifestyle||[]).map(fixTerms) };
         if (!isQuick) {
           const record = { date:new Date().toISOString(), score:parsedFixed.score, summary:parsedFixed.summary, issues:parsedFixed.issues, exercises:parsedFixed.exercises };
-          await saveAnalysis(patientId, effectiveFacilityId, record, parsedFixed);
+          const saved = await saveAnalysis(patientId, effectiveFacilityId, record, parsedFixed);
+          setSaveWarning(saved ? null : "解析結果を保存できませんでした。この画面の結果は履歴に残りません。通信状態を確認して、必要なら再解析してください。");
           // 回数カウントはサーバー側で加算済み（analysis_usageで画面に反映）
           const newHistory = await getPatientHistory(patientId);
           setPatientHistory(newHistory);
@@ -1249,7 +1263,7 @@ const loadFacilitySettings = async (facilityId) => {
     setPhase("userSelect");
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     setVideoUrl(null); setFrames([]); setResult(null);
-    setError(null); setProgress(0); setActiveTab("gait"); setCurrentFrame(0);
+    setError(null); setSaveWarning(null); setProgress(0); setActiveTab("gait"); setCurrentFrame(0);
     setTapTargetX(null);
     tapTargetXRef.current = null;
     if (session) await loadPatients(effectiveFacilityId);
@@ -1257,7 +1271,8 @@ const loadFacilitySettings = async (facilityId) => {
 
   if (showSuperAdmin && myRole === "admin") {
     const approveFacility = async (fid) => {
-      await supabase.from("facility_settings").update({ approved: true }).eq("facility_id", fid);
+      const { error } = await supabase.from("facility_settings").update({ approved: true }).eq("facility_id", fid);
+      if (error) { window.alert("承認に失敗しました。通信状態を確認して、もう一度お試しください。"); return; }
       setPendingFacilities(prev => prev.filter(f => f.facility_id !== fid));
     };
     return (
@@ -1335,6 +1350,14 @@ const loadFacilitySettings = async (facilityId) => {
       if (error) setAuthError(error.message);
       setAuthLoading(false);
     };
+    const handlePasswordReset = async () => {
+      if (!authEmail.trim()) { setAuthError("パスワード再設定メールを送るため、メールアドレスを入力してください。"); return; }
+      setAuthLoading(true); setAuthError(null);
+      const { error } = await supabase.auth.resetPasswordForEmail(authEmail.trim(), { redirectTo: window.location.origin });
+      setAuthLoading(false);
+      if (error) { setAuthError("再設定メールを送信できませんでした。時間をおいて、もう一度お試しください。"); return; }
+      setAuthError("確認メールを送信しました。パスワード再設定用のリンクから新しいパスワードを設定してください。");
+    };
     return (
       <div style={wrap}><GlassOrbs/>{phase!=="consent"&&<ThemeToggle toggleTheme={toggleTheme} theme={theme}/>}<div style={maxW}>
         {authMode==="login" ? (
@@ -1345,6 +1368,24 @@ const loadFacilitySettings = async (facilityId) => {
               <p style={{color:C.muted,marginTop:10,fontSize:13}}>メールアドレスとパスワードでログイン</p>
             </div>
             {authError&&<div style={{background:authError.includes("確認メール")?"rgba(57,224,176,0.12)":"rgba(255,77,109,0.12)",border:`1px solid ${authError.includes("確認メール")?"rgba(57,224,176,0.3)":"rgba(255,77,109,0.3)"}`,borderRadius:10,padding:"10px 14px",marginBottom:16,fontSize:13,color:authError.includes("確認メール")?C.accent:C.red}}>{authError}</div>}
+            {recoveryMode&&(
+              <div style={{background:C.surface,border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"16px",marginBottom:16}}>
+                <div style={{fontWeight:700,color:C.text,fontSize:14,marginBottom:8}}>新しいパスワードを設定</div>
+                <div style={{display:"flex",flexDirection:"column",gap:10}}>
+                  <input value={authPassword} onChange={e=>setAuthPassword(e.target.value)} placeholder="新しいパスワード（8文字以上）" type="password" style={{background:"rgba(255,255,255,0.07)",border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"13px 14px",color:C.text,fontSize:14,fontFamily:C.font,outline:"none"}}/>
+                  <button disabled={authLoading||authPassword.trim().length<8} onClick={async()=>{
+                    setAuthLoading(true); setAuthError(null);
+                    const { error } = await supabase.auth.updateUser({ password: authPassword });
+                    setAuthLoading(false);
+                    if (error) { setAuthError("パスワードを変更できませんでした。時間をおいて、もう一度お試しください。"); return; }
+                    setRecoveryMode(false); setAuthPassword("");
+                    setAuthError("確認メールを送信しました。パスワードを変更しました。そのままログインできます。");
+                  }} style={{width:"100%",padding:"12px",background:authPassword.trim().length>=8?`linear-gradient(135deg,${C.accent},${C.accentDim})`:"rgba(255,255,255,0.1)",border:"none",borderRadius:12,color:authPassword.trim().length>=8?C.bgSolid:C.muted,fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:C.font}}>
+                    {authLoading?"処理中...":"パスワードを変更する"}
+                  </button>
+                </div>
+              </div>
+            )}
             <div style={{display:"flex",flexDirection:"column",gap:10,marginBottom:16}}>
               <input value={authEmail} onChange={e=>setAuthEmail(e.target.value)} placeholder="メールアドレス" type="email" style={{background:"rgba(255,255,255,0.07)",border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"13px 14px",color:C.text,fontSize:14,fontFamily:C.font,outline:"none"}}/>
               <input value={authPassword} onChange={e=>setAuthPassword(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleAuth()} placeholder="パスワード（8文字以上）" type="password" style={{background:"rgba(255,255,255,0.07)",border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"13px 14px",color:C.text,fontSize:14,fontFamily:C.font,outline:"none"}}/>
@@ -1357,8 +1398,20 @@ const loadFacilitySettings = async (facilityId) => {
                 新規登録はこちら →
               </button>
             </div>
+            <div style={{textAlign:"center",marginBottom:8}}>
+              <button onClick={handlePasswordReset} disabled={authLoading} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:12,fontFamily:C.font,textDecoration:"underline"}}>
+                パスワードを忘れた方はこちら
+              </button>
+            </div>
             <div style={{textAlign:"center",marginTop:8}}>
               <button onClick={()=>setShowSuperAdmin(true)} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:11,fontFamily:C.font,opacity:0.5}}>管理者用</button>
+            </div>
+            <div style={{marginTop:24,background:C.surface,border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"14px 16px",fontSize:12,color:C.mutedLight,lineHeight:1.8}}>
+              <div style={{fontWeight:700,color:C.text,marginBottom:4}}>プランについて</div>
+              <div>・freeプラン：解析は月10回まで</div>
+              <div>・proプラン：解析は無制限（家族共有リンク・月次レポート・施設サマリー付き）</div>
+              <div style={{marginTop:6}}>現在は無料で提供しています。有料化する場合は、事前にお知らせします。</div>
+              <div style={{marginTop:8}}>運営者：weSt 清水寛<br/>お問い合わせ：west.welfaresoft@gmail.com</div>
             </div>
             <div style={{textAlign:"center",marginTop:20,paddingBottom:8,display:"flex",justifyContent:"center",gap:20}}>
               <button onClick={()=>setLegalModal("terms")} style={{background:"none",border:"none",color:C.mutedLight,cursor:"pointer",fontSize:11,fontFamily:C.font,textDecoration:"underline"}}>利用規約</button>
@@ -1588,7 +1641,7 @@ const loadFacilitySettings = async (facilityId) => {
                     <div onClick={()=>setShowHistoryActionsMenu(false)} style={{position:"fixed",inset:0,zIndex:99}}/>
                     <div style={{position:"absolute",top:"calc(100% + 6px)",right:0,background:C.bgSolid,border:`${C.borderW} solid ${C.border}`,borderRadius:10,padding:6,minWidth:200,zIndex:100,boxShadow:"0 8px 24px rgba(0,0,0,0.25)"}}>
                       <button onClick={()=>{setShowHistoryActionsMenu(false);downloadCSV(historyPatient.name, hist);}} style={{display:"flex",alignItems:"center",gap:8,width:"100%",padding:"10px 12px",background:"none",border:"none",borderRadius:8,color:C.text,fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:C.font,textAlign:"left"}}>📊 CSV</button>
-                      {!shareToken&&facilitySettings.plan==="pro"&&<button disabled={shareLoading} onClick={async()=>{setShowHistoryActionsMenu(false);setShareLoading(true);const t=await createShareToken(historyPatient.id, effectiveFacilityId);setShareToken(t);setShareLoading(false);}} style={{display:"flex",alignItems:"center",gap:8,width:"100%",padding:"10px 12px",background:"none",border:"none",borderRadius:8,color:C.text,fontSize:13,fontWeight:600,cursor:shareLoading?"default":"pointer",fontFamily:C.font,textAlign:"left"}}>👨‍👩‍👧 家族共有リンク発行</button>}
+                      {!shareToken&&facilitySettings.plan==="pro"&&<button disabled={shareLoading} onClick={async()=>{setShowHistoryActionsMenu(false);setShareLoading(true);const t=await createShareToken(historyPatient.id, effectiveFacilityId);setShareToken(t);setShareLoading(false);if(!t)window.alert("共有リンクを発行できませんでした。通信状態を確認して、もう一度お試しください。");}} style={{display:"flex",alignItems:"center",gap:8,width:"100%",padding:"10px 12px",background:"none",border:"none",borderRadius:8,color:C.text,fontSize:13,fontWeight:600,cursor:shareLoading?"default":"pointer",fontFamily:C.font,textAlign:"left"}}>👨‍👩‍👧 家族共有リンク発行</button>}
                       {facilitySettings.plan==="pro"&&<button onClick={()=>{setShowHistoryActionsMenu(false);setShowMonthPicker(true);}} style={{display:"flex",alignItems:"center",gap:8,width:"100%",padding:"10px 12px",background:"none",border:"none",borderRadius:8,color:C.text,fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:C.font,textAlign:"left"}}>📅 月次レポート</button>}
                     </div>
                   </>
@@ -1603,7 +1656,7 @@ const loadFacilitySettings = async (facilityId) => {
             <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
               <input readOnly value={`${window.location.origin}/share/${shareToken}`} onFocus={e=>e.target.select()} style={{flex:1,minWidth:200,background:C.surface,border:`${C.borderW} solid ${C.border}`,borderRadius:8,padding:"8px 10px",color:C.text,fontSize:12,fontFamily:"monospace"}} />
               <button onClick={()=>{navigator.clipboard.writeText(`${window.location.origin}/share/${shareToken}`);setShareCopied(true);setTimeout(()=>setShareCopied(false),2000);}} style={{padding:"8px 14px",background:C.accent,border:"none",borderRadius:8,color:C.bgSolid,fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:C.font,whiteSpace:"nowrap"}}>{shareCopied?"コピーしました":"コピー"}</button>
-              <button onClick={async()=>{if(!window.confirm("このリンクを無効にしますか？家族が今後アクセスできなくなります。"))return;await deleteShareToken(historyPatient.id);setShareToken(null);}} style={{padding:"8px 14px",background:"transparent",border:`${C.borderW} solid ${C.red}`,borderRadius:8,color:C.red,fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:C.font,whiteSpace:"nowrap"}}>リンク無効化</button>
+              <button onClick={async()=>{if(!window.confirm("このリンクを無効にしますか？家族が今後アクセスできなくなります。"))return;const ok=await deleteShareToken(historyPatient.id);if(ok){setShareToken(null);}else{window.alert("リンクを無効化できませんでした。通信状態を確認して、もう一度お試しください。");}}} style={{padding:"8px 14px",background:"transparent",border:`${C.borderW} solid ${C.red}`,borderRadius:8,color:C.red,fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:C.font,whiteSpace:"nowrap"}}>リンク無効化</button>
             </div>
           </div>
         )}
@@ -1641,12 +1694,12 @@ const loadFacilitySettings = async (facilityId) => {
             <input
               value={noteInput}
               onChange={e=>setNoteInput(e.target.value)}
-              onKeyDown={e=>{if(e.key==="Enter"&&!e.isComposing&&e.keyCode!==229&&noteInput.trim()){(async()=>{await createPatientNote(historyPatient.id, effectiveFacilityId, myName, noteInput.trim());setNoteInput("");const notes=await getPatientNotes(historyPatient.id);setPatientNotes(notes);})();}}}
+              onKeyDown={e=>{if(e.key==="Enter"&&!e.isComposing&&e.keyCode!==229&&noteInput.trim()){(async()=>{const created=await createPatientNote(historyPatient.id, effectiveFacilityId, myName, noteInput.trim());if(!created){window.alert("メモを保存できませんでした。通信状態を確認して、もう一度お試しください。");return;}setNoteInput("");const notes=await getPatientNotes(historyPatient.id);setPatientNotes(notes);})();}}}
               placeholder="メモを入力（例：午前は機嫌良く歩けていました）"
               style={{flex:1,minWidth:0,background:C.surface,border:`${C.borderW} solid ${C.border}`,borderRadius:8,padding:"10px 12px",color:C.text,fontSize:13,fontFamily:C.font,outline:"none"}}
             />
             <button
-              onClick={async()=>{if(!noteInput.trim())return;await createPatientNote(historyPatient.id, effectiveFacilityId, myName, noteInput.trim());setNoteInput("");const notes=await getPatientNotes(historyPatient.id);setPatientNotes(notes);}}
+              onClick={async()=>{if(!noteInput.trim())return;const created=await createPatientNote(historyPatient.id, effectiveFacilityId, myName, noteInput.trim());if(!created){window.alert("メモを保存できませんでした。通信状態を確認して、もう一度お試しください。");return;}setNoteInput("");const notes=await getPatientNotes(historyPatient.id);setPatientNotes(notes);}}
               disabled={!noteInput.trim()}
               style={{padding:"10px 16px",flexShrink:0,background:noteInput.trim()?C.accent:C.border,border:"none",borderRadius:8,color:noteInput.trim()?C.bgSolid:C.muted,fontSize:13,fontWeight:700,cursor:noteInput.trim()?"pointer":"not-allowed",fontFamily:C.font,whiteSpace:"nowrap"}}
             >追加</button>
@@ -1663,7 +1716,7 @@ const loadFacilitySettings = async (facilityId) => {
                       <div style={{fontSize:10,color:C.muted,marginTop:6}}>{note.author_name||"スタッフ"} ・ {formatDate(note.created_at)}</div>
                     </div>
                     <button
-                      onClick={async()=>{if(!window.confirm("このメモを削除しますか？"))return;await deletePatientNote(note.id);const notes=await getPatientNotes(historyPatient.id);setPatientNotes(notes);}}
+                      onClick={async()=>{if(!window.confirm("このメモを削除しますか？"))return;const ok=await deletePatientNote(note.id);if(!ok){window.alert("メモを削除できませんでした。通信状態を確認して、もう一度お試しください。");return;}const notes=await getPatientNotes(historyPatient.id);setPatientNotes(notes);}}
                       style={{background:"transparent",border:"none",color:C.muted,cursor:"pointer",fontSize:14,flexShrink:0,padding:0}}
                     >×</button>
                   </div>
@@ -1700,7 +1753,8 @@ const loadFacilitySettings = async (facilityId) => {
                     <button
                       onClick={async()=>{
                         if(!window.confirm(`${formatDate(h.date)}の解析結果を削除しますか？`)) return;
-                        await deleteSingleHistory(h.id);
+                        const ok = await deleteSingleHistory(h.id);
+                        if (!ok) { window.alert("削除できませんでした。通信状態を確認して、もう一度お試しください。"); return; }
                         const newHist = await getPatientHistory(historyPatient.id);
                         const updated = {...historyPatient, history: newHist};
                         setHistoryPatient(updated);
@@ -1753,7 +1807,7 @@ const loadFacilitySettings = async (facilityId) => {
     const handlePrintMonthly = () => {
       const win = window.open("","_blank");
       if (!win) return;
-      let html = `<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>月次レポート_${historyPatient.name}_${y}年${parseInt(mo)}月</title>
+      let html = `<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>月次レポート_${escapeHtml(historyPatient.name)}_${escapeHtml(y)}年${parseInt(mo)}月</title>
         <style>
           body{font-family:'Hiragino Sans','Yu Gothic',sans-serif;background:#fff;color:#1a1a1a;padding:32px;max-width:760px;margin:0 auto;}
           .header{border-bottom:3px solid #0a7a5a;padding-bottom:16px;margin-bottom:24px;}
@@ -1771,8 +1825,8 @@ const loadFacilitySettings = async (facilityId) => {
           @media print{@page{margin:14mm;}}
         </style></head><body>
         <div class="header">
-          <div class="title">${historyPatient.name} 月次レポート</div>
-          <div class="subtitle">${y}年${parseInt(mo)}月 ／ 測定${monthRecords.length}回</div>
+          <div class="title">${escapeHtml(historyPatient.name)} 月次レポート</div>
+          <div class="subtitle">${escapeHtml(y)}年${parseInt(mo)}月 ／ 測定${monthRecords.length}回</div>
         </div>
         <div class="stats">
           <div class="stat-box"><div class="stat-label">平均スコア</div><div class="stat-value">${avgScore!==null?avgScore:"-"}</div></div>
@@ -1783,20 +1837,20 @@ const loadFacilitySettings = async (facilityId) => {
       if (topExercises.length>0) {
         html += `<div class="section"><div class="section-title">よく行った体操</div>`;
         topExercises.forEach(([name,count])=>{
-          html += `<div class="freq-item"><span>${name}</span><span>${count}回</span></div>`;
+          html += `<div class="freq-item"><span>${escapeHtml(name)}</span><span>${escapeHtml(count)}回</span></div>`;
         });
         html += `</div>`;
       }
       if (topIssues.length>0) {
         html += `<div class="section"><div class="section-title">継続して見られた課題</div>`;
         topIssues.forEach(([title,count])=>{
-          html += `<div class="freq-item"><span>${title}</span><span>${count}回</span></div>`;
+          html += `<div class="freq-item"><span>${escapeHtml(title)}</span><span>${escapeHtml(count)}回</span></div>`;
         });
         html += `</div>`;
       }
       html += `<div class="section"><div class="section-title">測定記録一覧</div>`;
       monthRecords.forEach(h=>{
-        html += `<div class="record"><div class="record-date">${formatDate(h.date)}　スコア: ${h.score}</div>${h.summary||""}</div>`;
+        html += `<div class="record"><div class="record-date">${formatDate(h.date)}　スコア: ${escapeHtml(h.score)}</div>${escapeHtml(h.summary||"")}</div>`;
       });
       html += `</div>
         <div style="margin-top:24px;font-size:11px;color:#999;text-align:center;">本レポートはAI歩行解析の参考情報です。医療診断の代替ではありません。</div>
@@ -2409,6 +2463,7 @@ const isOverdue = daysSinceLastMeasurement !== null && daysSinceLastMeasurement 
           <span style={{fontWeight:700,color:C.text}}>{patientName}</span>
           <span style={{fontSize:11,color:C.muted}}>— {patientHistory.length}回目 / {formatDate(patientHistory[0]?.date)}</span>
         </div>
+        {saveWarning&&<div style={{background:C.red+"18",border:`1px solid ${C.red}33`,borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:13,color:C.red,lineHeight:1.6}}>⚠️ {saveWarning}</div>}
 
         <div style={{background:C.surface,border:`${C.borderW} solid ${C.border}`,borderRadius:20,padding:"28px 20px",marginBottom:12,display:"flex",flexDirection:"column",alignItems:"center"}}>
           <ScoreArc score={result.score}/>
