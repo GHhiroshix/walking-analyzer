@@ -12,6 +12,7 @@ const LIGHT = {
   accent: "#0a7a5a", accentDim: "#086648", blue: "#1a5fb4",
   amber: "#b06e00", red: "#b52040", text: "#2d2416",
   muted: "rgba(45,36,22,0.50)", mutedLight: "rgba(45,36,22,0.70)",
+  modalBg: "#fffefb", modalText: "#1f1a12", modalMuted: "#5a4f3d", onAccent: "#ffffff",
   font: "'Kosugi Maru', sans-serif",
 };
 
@@ -25,6 +26,7 @@ const DARK = {
   accent: "#39e0b0", accentDim: "#1faa80", blue: "#4da6ff",
   amber: "#f5a623", red: "#ff4d6d", text: "#ddeeff",
   muted: "rgba(255,255,255,0.56)", mutedLight: "rgba(255,255,255,0.74)",
+  modalBg: "#101a2e", modalText: "#e8f2ff", modalMuted: "rgba(232,242,255,0.72)", onAccent: "#06231a",
   font: "'Kosugi Maru', sans-serif",
 };
 
@@ -139,18 +141,21 @@ function LegalModal({ type, onClose, C }) {
   const text = isTerms ? TERMS_TEXT : PRIVACY_TEXT;
   return (
     <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.8)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:2000,padding:"16px"}}>
-      <div style={{width:"100%",maxWidth:600,maxHeight:"85vh",display:"flex",flexDirection:"column",background:C.bgSolid,borderRadius:16,border:`${C.borderW} solid ${C.border}`,overflow:"hidden"}}>
-        <div style={{padding:"16px 20px",borderBottom:`${C.borderW} solid ${C.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}}>
-          <div style={{fontSize:16,fontWeight:900,color:C.text}}>{title}</div>
-          <button onClick={onClose} style={{background:"none",border:"none",color:C.muted,cursor:"pointer",fontSize:20,padding:"0 4px",fontFamily:C.font}}>✕</button>
+      <div style={{width:"100%",maxWidth:600,maxHeight:"85vh",display:"flex",flexDirection:"column",background:C.modalBg,borderRadius:16,border:`${C.borderW} solid ${C.border}`,overflow:"hidden",boxShadow:"0 16px 48px rgba(0,0,0,0.35)"}}>
+        <div style={{padding:"16px 20px",borderBottom:`${C.borderW} solid ${C.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0,background:C.modalBg}}>
+          <div style={{fontSize:17,fontWeight:900,color:C.modalText}}>{title}</div>
+          <button onClick={onClose} style={{background:"none",border:"none",color:C.modalMuted,cursor:"pointer",fontSize:20,padding:"0 4px",fontFamily:C.font}}>✕</button>
         </div>
-        <div style={{flex:1,overflowY:"auto",padding:"16px 20px",WebkitOverflowScrolling:"touch"}}>
-          {text.split("\n").map((line, i) => (
-            <p key={i} style={{fontSize:12,fontWeight:line.startsWith("第")||line.match(/^[0-9]+\./)?"700":"400",color:C.text,lineHeight:1.8,margin:"0 0 6px 0"}}>{line || "\u00a0"}</p>
-          ))}
+        <div style={{flex:1,overflowY:"auto",padding:"18px 20px",WebkitOverflowScrolling:"touch",background:C.modalBg}}>
+          {text.split("\n").map((line, i) => {
+            const isHeading = line.startsWith("第")||/^[0-9]+\./.test(line);
+            return (
+            <p key={i} style={{fontSize:isHeading?14:13.5,fontWeight:isHeading?"700":"400",color:C.modalText,lineHeight:1.9,margin:isHeading?"14px 0 6px 0":"0 0 6px 0",fontFamily:"'Hiragino Kaku Gothic ProN','Hiragino Sans','Noto Sans JP',sans-serif"}}>{line || "\u00a0"}</p>
+            );
+          })}
         </div>
-        <div style={{padding:"12px 20px",borderTop:`${C.borderW} solid ${C.border}`,flexShrink:0}}>
-          <button onClick={onClose} style={{width:"100%",padding:"12px",background:C.accent,border:"none",borderRadius:10,color:C.bgSolid,fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:C.font}}>閉じる</button>
+        <div style={{padding:"12px 20px",borderTop:`${C.borderW} solid ${C.border}`,flexShrink:0,background:C.modalBg}}>
+          <button onClick={onClose} style={{width:"100%",padding:"12px",background:C.accent,border:"none",borderRadius:10,color:C.onAccent,fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:C.font}}>閉じる</button>
         </div>
       </div>
     </div>
@@ -577,16 +582,16 @@ const DeleteDialog = ({
   if (!confirm) return null;
   return (
     <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",backdropFilter:"blur(12px)",WebkitBackdropFilter:"blur(12px)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000,padding:"0 16px"}}>
-      <div style={{background:C.bgSolid,border:`${C.borderW} solid ${C.border}`,borderRadius:16,padding:"24px",width:"100%",maxWidth:340}}>
+      <div style={{background:C.modalBg,border:`${C.borderW} solid ${C.border}`,borderRadius:16,padding:"24px",width:"100%",maxWidth:340,boxShadow:"0 16px 48px rgba(0,0,0,0.35)"}}>
         <div style={{fontSize:18,marginBottom:12,textAlign:"center"}}>{confirm.type==="patient"?"🗑️":"📋"}</div>
-        <div style={{fontWeight:700,fontSize:15,marginBottom:8,textAlign:"center",color:C.text}}>{confirm.type==="patient"?"利用者を削除しますか？":"履歴を削除しますか？"}</div>
-        <div style={{fontSize:13,color:C.muted,textAlign:"center",marginBottom:20,lineHeight:1.6}}>
-          <span style={{color:C.text,fontWeight:700}}>{confirm.name}</span>
+        <div style={{fontWeight:700,fontSize:15,marginBottom:8,textAlign:"center",color:C.modalText}}>{confirm.type==="patient"?"利用者を削除しますか？":"履歴を削除しますか？"}</div>
+        <div style={{fontSize:13,color:C.modalMuted,textAlign:"center",marginBottom:20,lineHeight:1.6}}>
+          <span style={{color:C.modalText,fontWeight:700}}>{confirm.name}</span>
           {confirm.type==="patient"?"さんのデータと全履歴が削除されます。":"さんの解析履歴がすべて削除されます。"}
           <br/>この操作は取り消せません。
         </div>
         <div style={{display:"flex",gap:10}}>
-          <button onClick={onCancel} style={{flex:1,padding:"11px",background:"transparent",border:`${C.borderW} solid ${C.border}`,borderRadius:10,color:C.muted,fontSize:13,cursor:"pointer",fontFamily:C.font}}>キャンセル</button>
+          <button onClick={onCancel} style={{flex:1,padding:"11px",background:"transparent",border:`${C.borderW} solid ${C.border}`,borderRadius:10,color:C.modalText,fontSize:13,cursor:"pointer",fontFamily:C.font}}>キャンセル</button>
           <button onClick={onConfirm} style={{flex:1,padding:"11px",background:C.red,border:"none",borderRadius:10,color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:C.font}}>削除する</button>
         </div>
       </div>
