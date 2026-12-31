@@ -1220,7 +1220,7 @@ const loadFacilitySettings = async (facilityId) => {
         body: JSON.stringify({ action, patientId: isQuick ? null : patientId, ...extra }),
       });
       const data = await resp.json().catch(() => ({}));
-      if (!resp.ok || data.error) throw new Error(typeof data.error === "string" ? data.error : "解析の確認に失敗しました");
+      if (!resp.ok || data.error) throw new Error(typeof data.error === "string" ? data.error : `解析の確認に失敗しました（サーバーエラー ${resp.status}）。しばらく待ってから再度お試しください。`);
       return data;
     };
     try {

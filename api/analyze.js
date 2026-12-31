@@ -1,5 +1,26 @@
 import { createClient } from '@supabase/supabase-js';
-import { decideQuota } from './_analyzeCore.mjs';
+
+// 注意: 判定ロジックは api/_analyzeCore.mjs と同じ内容をここに直接書いている。
+// Vercel上で .mjs の読み込みに失敗して関数が起動しない問題があったため、
+// このファイル単体で動く形にした。変更時は _analyzeCore.mjs（テスト用）も合わせること。
+const FREE_MONTHLY_LIMIT = 10;
+
+function currentMonthKey(now = new Date()) {
+  const jst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  return `${jst.getUTCFullYear()}-${String(jst.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function decideQuota(settings, now = new Date()) {
+  if (!settings || settings.approved !== true) {
+    return { allowed: false, status: 403, error: '施設の承認が完了していないため、解析できません。' };
+  }
+  const month = currentMonthKey(now);
+  const used = settings.analysis_month === month ? (settings.monthly_analysis_count || 0) : 0;
+  if (settings.plan !== 'pro' && used >= FREE_MONTHLY_LIMIT) {
+    return { allowed: false, status: 403, error: `今月の無料プランの解析回数（${FREE_MONTHLY_LIMIT}回）に達しました。有料プランへのアップグレードをご検討ください。`, used, month };
+  }
+  return { allowed: true, used, month, nextCount: used + 1 };
+}
 
 // 骨格解析はブラウザ内（MediaPipe）で行うため、このAPIは
 // 承認状態・プラン・今月の回数の門番だけを担う。動画・画像は受け取らない。
