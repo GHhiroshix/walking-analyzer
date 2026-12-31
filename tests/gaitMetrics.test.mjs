@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import {
   LANDMARK_NAMES, assessQuality, computeGaitMetrics, buildRuleBasedResult,
+  createDetectTimestampState, beginDetectSession,
 } from "../src/gaitMetrics.mjs";
 
 // 横向き歩行の合成ランドマーク（右方向へ歩く想定、15fps・10秒）
@@ -94,4 +95,19 @@ test("試作CSV: 1.0m/s区間のケイデンスが試作結果（124.4）と近�
   assert.ok(Math.abs(m.cadenceStepsPerMin - 124.4) < 10, `cadence=${m.cadenceStepsPerMin}`);
   assert.ok(Math.abs(m.trunkLeanDeg.mean - -5.7) < 2, `lean=${m.trunkLeanDeg.mean}`);
   assert.ok(Math.abs(m.relativeStepLengthLegRatio - 0.61) < 0.1);
+});
+
+// 2本目の動画でも detectForVideo のタイムスタンプが単調増加すること
+// （0に戻ると MediaPipe が "Packet timestamp mismatch" で全滅する）
+test("detectタイムスタンプ: 解析をまたいでも単調増加し、間隔が保たれる", () => {
+  const state = createDetectTimestampState();
+  const first = beginDetectSession(state);
+  const a = [0, 1 / 15, 2 / 15, 4.933].map((t) => first.timestampFor(t));
+  const second = beginDetectSession(state);
+  const b = [0, 1 / 15, 2 / 15].map((t) => second.timestampFor(t));
+  const all = [...a, ...b];
+  for (let i = 1; i < all.length; i++) assert.ok(all[i] > all[i - 1], `${all[i - 1]} -> ${all[i]}`);
+  // 2本目でもフレーム間隔（約67ms）が潰れていない
+  assert.equal(b[1] - b[0], Math.round(1000 / 15));
+  assert.equal(b[2] - b[1], Math.round(2000 / 15) - Math.round(1000 / 15));
 });

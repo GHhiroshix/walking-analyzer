@@ -5,6 +5,27 @@
 // 入力フレーム: { t: 秒, landmarks: { nose:{x,y,v}, l_shoulder:{...}, ... } | null }
 //   x,y は 0-1 正規化座標、v は visibility(0-1)。検出できなかったフレームは null。
 
+// detectForVideo のタイムスタンプは、landmarker を使い回す限り
+// 解析をまたいでも単調増加でなければならない。2本目の動画で時刻が0に戻ると
+// "Packet timestamp mismatch" で全フレーム失敗するため、
+// 最後に渡した値を覚えておき、次回はその続きから始める。
+export function createDetectTimestampState() {
+  return { last: -1 };
+}
+
+// 1回の解析分のタイムスタンプ生成器。開始位置を前回の続きにずらすことで、
+// フレーム間隔はそのまま保たれる。
+export function beginDetectSession(state) {
+  const offset = state.last + 1;
+  return {
+    timestampFor(tSeconds) {
+      const ts = Math.max(state.last + 1, offset + Math.round(tSeconds * 1000));
+      state.last = ts;
+      return ts;
+    },
+  };
+}
+
 export const LANDMARK_NAMES = [
   "nose", "l_shoulder", "r_shoulder", "l_elbow", "r_elbow", "l_wrist", "r_wrist",
   "l_hip", "r_hip", "l_knee", "r_knee", "l_ankle", "r_ankle", "l_heel", "r_heel",

@@ -1,7 +1,7 @@
 // ブラウザ内で MediaPipe Pose Landmarker（Fullモデル）を動かし、
 // 動画から骨格ランドマークの時系列を取り出す。
 // 動画・画像はサーバーに送らない。初回だけモデルとWASMをCDNから読み込む。
-import { landmarksToNamed } from "./gaitMetrics.mjs";
+import { landmarksToNamed, createDetectTimestampState, beginDetectSession } from "./gaitMetrics.mjs";
 
 // package.json の @mediapipe/tasks-vision とバージョンを合わせる
 const TASKS_VISION_VERSION = "1.5.0";
@@ -10,6 +10,9 @@ const MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task";
 
 let landmarkerPromise = null;
+
+// landmarker を使い回すので、タイムスタンプの続きも解析をまたいで保持する
+const detectTimestampState = createDetectTimestampState();
 
 async function createLandmarker() {
   const { FilesetResolver, PoseLandmarker } = await import("@mediapipe/tasks-vision");
@@ -52,7 +55,17 @@ function seekTo(video, t) {
 // tapX（0-1）が指定されたら、その人物を中心に横40%を切り出して検出し、
 // 座標は元の動画全体の座標に戻す（複数人が映る場合の対象指定）。
 // 戻り値: { frames: [{t, landmarks}], width, height, duration, thumbnails }
-export async function analyzeVideoPose(videoUrl, { tapX = null, onProgress = () => {} } = {}) {
+// 同じ landmarker を使う解析が重なるとタイムスタンプが混ざるため、直列に実行する
+let analysisQueue = Promise.resolve();
+
+export function analyzeVideoPose(videoUrl, options = {}) {
+  const run = () => analyzeVideoPoseInner(videoUrl, options);
+  const result = analysisQueue.then(run, run);
+  analysisQueue = result.catch(() => {});
+  return result;
+}
+
+async function analyzeVideoPoseInner(videoUrl, { tapX = null, onProgress = () => {} } = {}) {
   const landmarker = await loadPoseLandmarker();
   const vid = document.createElement("video");
   vid.muted = true;
@@ -92,14 +105,13 @@ export async function analyzeVideoPose(videoUrl, { tapX = null, onProgress = () 
     const frames = [];
     let detectErrors = 0; let lastDetectError = null;
     const thumbnails = [];
-    let lastTimestamp = -1;
+    const session = beginDetectSession(detectTimestampState);
     for (let i = 0; i < count; i++) {
       const t = Math.min(duration - 0.01, i * interval);
       await seekTo(vid, t);
       ctx.drawImage(vid, cropX, 0, cropW, vh, 0, 0, canvas.width, canvas.height);
-      // detectForVideo の時刻は単調増加でなければならない
-      const ts = Math.max(lastTimestamp + 1, Math.round(t * 1000));
-      lastTimestamp = ts;
+      // 前回の解析の続きの時刻を渡す（0に戻すとMediaPipeがエラーになる）
+      const ts = session.timestampFor(t);
       let landmarks = null;
       try {
         const result = landmarker.detectForVideo(canvas, ts);
@@ -123,7 +135,9 @@ export async function analyzeVideoPose(videoUrl, { tapX = null, onProgress = () 
       onProgress(Math.round(((i + 1) / count) * 100));
     }
     if (detectErrors === count && count > 0) {
-      throw new Error("骨格検出が全フレームで失敗しました" + (lastDetectError && lastDetectError.message ? "（" + lastDetectError.message + "）" : ""));
+      // 英語の詳細はコンソールへ。画面には短い日本語だけ出す
+      console.error("骨格検出が全フレームで失敗しました", lastDetectError);
+      throw new Error("骨格を検出できませんでした。別の動画でお試しください。");
     }
     return { frames, width: vw, height: vh, duration, thumbnails };
   } finally {
