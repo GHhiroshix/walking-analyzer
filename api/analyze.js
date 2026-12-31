@@ -1,10 +1,14 @@
 import { createClient } from '@supabase/supabase-js';
-import { validateFrames, sanitizeAgeGroup, decideQuota, buildMessages } from './_analyzeCore.mjs';
+import { decideQuota } from './_analyzeCore.mjs';
 
-// レート制限: 同じ施設から1分間に5回まで。
-// サーバーのインスタンスごとのメモリで数える簡易方式（完全ではないが、
-// 連続呼び出しによる費用の垂れ流しを抑える。月回数の上限はDB側で厳密に判定する）。
-const RATE_LIMIT_PER_MINUTE = 5;
+// 骨格解析はブラウザ内（MediaPipe）で行うため、このAPIは
+// 承認状態・プラン・今月の回数の門番だけを担う。動画・画像は受け取らない。
+//   action: "check"   … 解析してよいかだけ確認（回数は増やさない）
+//   action: "reserve" … 1回分を予約して回数を増やす（品質ゲート通過後に呼ぶ）
+//   action: "release" … 保存に失敗したとき予約を戻す
+
+// レート制限: 同じ施設から1分間に20回まで（check/reserve/release 合算）。
+const RATE_LIMIT_PER_MINUTE = 20;
 const rateLog = new Map(); // facilityId -> 呼び出し時刻(ms)の配列
 
 function checkRateLimit(facilityId, now = Date.now()) {
@@ -32,17 +36,21 @@ async function resolveFacilityId(supabase, user) {
   return user.id;
 }
 
+async function loadSettings(supabase, facilityId) {
+  const { data, error } = await supabase
+    .from('facility_settings')
+    .select('facility_id, plan, approved, monthly_analysis_count, analysis_month')
+    .eq('facility_id', facilityId)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
 // 回数を1回分「予約」する。同時呼び出しで上限を超えないよう、
 // 読んだ値と一致するときだけ更新する（楽観ロック）。失敗したら再判定する。
 async function reserveQuota(supabase, facilityId) {
   for (let attempt = 0; attempt < 3; attempt++) {
-    const { data: settings, error } = await supabase
-      .from('facility_settings')
-      .select('facility_id, plan, approved, monthly_analysis_count, analysis_month')
-      .eq('facility_id', facilityId)
-      .maybeSingle();
-    if (error) throw error;
-
+    const settings = await loadSettings(supabase, facilityId);
     const decision = decideQuota(settings);
     if (!decision.allowed) return decision;
 
@@ -71,129 +79,79 @@ async function reserveQuota(supabase, facilityId) {
   return { allowed: false, status: 429, error: 'アクセスが集中しています。しばらく待ってから再度お試しください。' };
 }
 
-// 解析に失敗したとき、予約した1回分を戻す（ベストエフォート）。
-async function releaseQuota(supabase, facilityId, decision) {
-  try {
-    await supabase
-      .from('facility_settings')
-      .update({ monthly_analysis_count: decision.used, updated_at: new Date().toISOString() })
-      .eq('facility_id', facilityId)
-      .eq('analysis_month', decision.month)
-      .eq('monthly_analysis_count', decision.nextCount);
-  } catch (e) {
-    console.error('回数の戻しに失敗しました', e);
-  }
+// 予約した1回分を戻す（保存失敗時。予約時の値と一致するときだけ）。
+async function releaseQuota(supabase, facilityId, month, nextCount) {
+  if (!month || !Number.isInteger(nextCount) || nextCount < 1) return;
+  await supabase
+    .from('facility_settings')
+    .update({ monthly_analysis_count: nextCount - 1, updated_at: new Date().toISOString() })
+    .eq('facility_id', facilityId)
+    .eq('analysis_month', month)
+    .eq('monthly_analysis_count', nextCount);
 }
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
-
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace('Bearer ', '');
   if (!token) {
     return res.status(401).json({ error: 'ログインが必要です' });
   }
-
-  // クライアントからは画像（frames）と利用者IDだけを受け取る。
-  // プロンプト（messages）は受け取らない。送られても無視する。
-  const { frames, patientId } = req.body || {};
-  const validated = validateFrames(frames);
-  if (validated.error) {
-    return res.status(validated.status).json({ error: validated.error });
+  const { action, patientId, month, nextCount } = req.body || {};
+  if (!['check', 'reserve', 'release'].includes(action)) {
+    return res.status(400).json({ error: '不正なリクエストです' });
   }
 
-  let supabase;
-  let facilityId;
-  let decision;
   try {
-    supabase = createClient(
+    const supabase = createClient(
       process.env.VITE_SUPABASE_URL,
       process.env.SUPABASE_SERVICE_ROLE_KEY,
       { auth: { autoRefreshToken: false, persistSession: false } }
     );
-
     const { data: userData, error: userError } = await supabase.auth.getUser(token);
     if (userError || !userData || !userData.user) {
       return res.status(403).json({ error: 'ログイン情報が無効です。再度ログインしてください。' });
     }
-    const user = userData.user;
-
-    facilityId = await resolveFacilityId(supabase, user);
+    const facilityId = await resolveFacilityId(supabase, userData.user);
 
     if (!checkRateLimit(facilityId)) {
-      return res.status(429).json({ error: '短時間に解析が集中しています。1分ほど待ってから再度お試しください。' });
+      return res.status(429).json({ error: '短時間に操作が集中しています。1分ほど待ってから再度お試しください。' });
     }
 
-    // 承認状態・プラン・今月の回数をサーバー側で確認し、1回分を予約する。
-    // クイック解析（patientIdなし）も同じ枠で数える。
-    decision = await reserveQuota(supabase, facilityId);
-    if (!decision.allowed) {
-      return res.status(decision.status).json({ error: decision.error });
+    if (action === 'release') {
+      await releaseQuota(supabase, facilityId, month, nextCount);
+      return res.status(200).json({ ok: true });
     }
 
-    // 利用者が指定された場合は、自施設の利用者か確認し、
-    // 年代と過去履歴はサーバー側で取得する（クライアントの申告を信用しない）。
-    let ageGroup = '';
-    let history = [];
+    // 利用者が指定された場合は、自施設の利用者か確認する
     if (patientId) {
       const { data: patient } = await supabase
         .from('patients')
-        .select('id, age_group')
+        .select('id')
         .eq('id', patientId)
         .eq('facility_id', facilityId)
         .maybeSingle();
       if (!patient) {
-        await releaseQuota(supabase, facilityId, decision);
         return res.status(404).json({ error: '利用者が見つかりません' });
       }
-      ageGroup = sanitizeAgeGroup(patient.age_group);
-      const { data: rows } = await supabase
-        .from('gait_analyses')
-        .select('result_text, analyzed_at')
-        .eq('patient_id', patientId)
-        .eq('facility_id', facilityId)
-        .order('analyzed_at', { ascending: false })
-        .limit(3);
-      history = (rows || []).map((row) => {
-        try { return { ...JSON.parse(row.result_text), date: row.analyzed_at }; }
-        catch { return null; }
-      }).filter(Boolean);
     }
 
-    const messages = buildMessages(validated.frames, history, ageGroup);
-
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': process.env.ANTHROPIC_API_KEY,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: 'claude-sonnet-4-6',
-        max_tokens: 16000,
-        temperature: 0,
-        messages,
-      }),
-    });
-
-    const data = await response.json();
-    if (!response.ok || data.error) {
-      await releaseQuota(supabase, facilityId, decision);
-      console.error('Anthropic APIエラー', response.status, data.error?.type || '');
-      return res.status(502).json({ error: 'AI解析に失敗しました。しばらく待ってから再度お試しください。' });
+    if (action === 'check') {
+      const decision = decideQuota(await loadSettings(supabase, facilityId));
+      if (!decision.allowed) return res.status(decision.status).json({ error: decision.error });
+      return res.status(200).json({ ok: true });
     }
 
+    // reserve: クイック解析（patientIdなし）も同じ枠で数える
+    const decision = await reserveQuota(supabase, facilityId);
+    if (!decision.allowed) return res.status(decision.status).json({ error: decision.error });
     return res.status(200).json({
-      ...data,
+      ok: true,
       analysis_usage: { monthly_analysis_count: decision.nextCount, analysis_month: decision.month },
     });
   } catch (error) {
-    if (supabase && facilityId && decision && decision.reserved) {
-      await releaseQuota(supabase, facilityId, decision);
-    }
     console.error('解析APIエラー', error);
     return res.status(500).json({ error: '解析に失敗しました。しばらく待ってから再度お試しください。' });
   }

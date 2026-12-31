@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { supabase } from "./supabase.js";
+import { assessQuality, computeGaitMetrics, buildRuleBasedResult } from "./gaitMetrics.mjs";
+import { analyzeVideoPose } from "./poseAnalysis.js";
 
 // メールアドレス入力の正規化: 全角英数字・全角記号を半角にし、
 // 前後およびアドレス内の空白（半角・全角）を取り除く。
@@ -133,7 +135,7 @@ const PRIVACY_TEXT = `制定日：2026年8月9日
 2. 取得する情報
 ・アカウント情報：登録施設担当者のメールアドレス、施設名等
 ・利用者データ：施設スタッフが入力する利用者の氏名・歩行動画・解析結果等
-・歩行動画は解析のためAnthropicのサーバーに送信され、解析後は削除されます
+・歩行動画はお使いの端末の中だけで解析され、外部のサーバーには送信されません
 
 3. 利用目的
 ・本サービスの提供・維持・改善のため
@@ -141,12 +143,12 @@ const PRIVACY_TEXT = `制定日：2026年8月9日
 ・サービス内容の変更等のご連絡のため
 
 4. 第三者提供
-・歩行動画はAI解析のためAnthropicのサーバーに送信されます（Anthropicのプライバシーポリシーが適用されます）
+・歩行動画は端末内で解析されるため、第三者に提供されることはありません
 ・解析結果データはSupabase, Inc.のサーバーに保存されます
 ・それ以外の第三者への提供は行いません
 
 5. 外部委託先（クラウドサービス）
-・Anthropic, Inc.（AI解析）
+・Google LLC（骨格解析モデル MediaPipe の配信。動画は送信されません）
 ・Supabase, Inc.（データ保存）
 ・Vercel Inc.（アプリホスティング）
 
@@ -433,7 +435,7 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
     html += `<div class="section">
       <div class="label">📊 歩行指標</div>
       <table><tbody>
-        ${[["歩行リズム",result.gait.cadence],["歩幅",result.gait.stride],["体幹・姿勢",result.gait.posture],["腕振り",result.gait.armSwing],["足のクリアランス",result.gait.footClearance]]
+        ${[["歩行リズム",result.gait.cadence],["歩幅",result.gait.stride],["体幹・姿勢",result.gait.posture],["腕振り",result.gait.armSwing],["足の上がり",result.gait.footClearance],...(result.measured?[["左右ステップ時間の比",result.measured.stepTimeSymmetryRatio!=null?result.measured.stepTimeSymmetryRatio.toFixed(2):null],["膝の曲がる範囲（左/右）",(result.measured.kneeFlexionLDeg&&result.measured.kneeFlexionRDeg)?`${Math.round(result.measured.kneeFlexionLDeg.range)}度 / ${Math.round(result.measured.kneeFlexionRDeg.range)}度`:null]]:[])].filter(([,v])=>v)
           .map(([l,v])=>`<tr><td>${escapeHtml(l)}</td><td style="font-weight:700;color:#1a1a1a;">${escapeHtml(v)}</td></tr>`).join("")}
       </tbody></table>
     </div>`;
@@ -1207,91 +1209,78 @@ const loadFacilitySettings = async (facilityId) => {
       setError("今月の無料プランの解析回数（10回）に達しました。有料プランへのアップグレードをご検討ください。");
       return;
     }
-    setPhase("extracting"); setProgress(0); setError(null);
+    setPhase("extracting"); setProgress(0); setError(null); setFrames([]);
+    const quotaCall = async (action, extra = {}) => {
+      const resp = await fetch("/api/analyze", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": session ? `Bearer ${session.access_token}` : "",
+        },
+        body: JSON.stringify({ action, patientId: isQuick ? null : patientId, ...extra }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.error) throw new Error(typeof data.error === "string" ? data.error : "解析の確認に失敗しました");
+      return data;
+    };
     try {
-      const vid = document.createElement("video");
-      vid.muted=true; vid.playsInline=true; vid.preload="auto";
-      vid.style.cssText="position:fixed;opacity:0;pointer-events:none;width:1px;height:1px;top:-9999px";
-      document.body.appendChild(vid);
-      try {
-        vid.src = videoUrl;
-        await new Promise((res,rej) => {
-          const timer = setTimeout(()=>rej(new Error("メタデータ読み込みタイムアウト")),15000);
-          vid.onloadedmetadata = ()=>{clearTimeout(timer);res();};
-          vid.onerror = ()=>{clearTimeout(timer);rej(new Error(`動画の読み込みエラー: ${vid.error?.message||"不明"}`));};
-          vid.load();
+      // 1. サーバー側で承認・回数を確認（この時点では回数は増えない）
+      setProgressLabel("解析の可否を確認中...");
+      await quotaCall("check");
+
+      // 2. ブラウザ内で骨格解析（動画は外に出さない）
+      setProgressLabel("骨格を解析中...（初回はモデルの読み込みに時間がかかります）");
+      setPhase("analyzing");
+      const { frames: poseFrames, width, height, duration, thumbnails } =
+        await analyzeVideoPose(videoUrl, {
+          tapX: tapTargetXRef.current,
+          onProgress: (pct) => setProgress(Math.round(pct * 0.85)),
         });
-        const duration = vid.duration;
-        if (!duration||!isFinite(duration)||duration<=0) throw new Error("動画の長さを取得できません");
-        setProgressLabel("フレーム抽出中...");
-        const FRAME_COUNT = 6;
-        const extracted = [];
-        const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d");
-        const vw=vid.videoWidth||640, vh=vid.videoHeight||480;
-        const w=Math.min(vw,512), fh=Math.round(w*(vh/vw));
-        canvas.width=w; canvas.height=fh;
-        for (let i=0; i<FRAME_COUNT; i++) {
-          const t = (i/(FRAME_COUNT-1))*duration*0.85+duration*0.05;
-          await new Promise(res => { const timer=setTimeout(res,3000); vid.onseeked=()=>{clearTimeout(timer);vid.onseeked=null;res();}; vid.currentTime=t; });
-          await new Promise(r=>setTimeout(r,150));
-          const tapX = tapTargetXRef.current;
-          if (tapX !== null) {
-            const cropW = Math.round(vw * 0.4);
-            const cropX = Math.max(0, Math.min(vw - cropW, Math.round(vw * tapX - cropW / 2)));
-            const trimW = Math.min(512, cropW);
-            const trimH = Math.round(trimW * (vh / cropW));
-            canvas.width = trimW;
-            canvas.height = trimH;
-            ctx.drawImage(vid, cropX, 0, cropW, vh, 0, 0, trimW, trimH);
-          } else {
-            ctx.drawImage(vid, 0, 0, w, fh);
-          }
-          extracted.push({time:t,b64:toBase64(canvas),w,h:fh});
-          setProgress(Math.round(((i+1)/FRAME_COUNT)*40));
+      setFrames(thumbnails);
+
+      // 3. 品質ゲート: 撮影条件が悪い場合は数値を出さず撮り直し案内（回数も消費しない）
+      const quality = assessQuality(poseFrames, duration);
+      const metrics = quality.ok ? computeGaitMetrics(poseFrames, { width, height }) : null;
+      if (!quality.ok || !metrics || metrics.stepCount < 4) {
+        const reasons = quality.reasons.length
+          ? quality.reasons
+          : ["歩行のステップを十分に検出できませんでした。真横から全身が入るように、5秒以上歩く様子を撮り直してください。"];
+        setError("撮影条件のため解析できませんでした。回数は消費されていません。\n" + reasons.join("\n"));
+        setPhase("upload");
+        return;
+      }
+
+      // 4. 指標からルールベースで文章化し、回数を1回分予約する
+      setProgressLabel("結果をまとめています...");
+      setProgress(90);
+      const resultData = buildRuleBasedResult(metrics, quality, patientHistory);
+      const reserved = await quotaCall("reserve");
+      if (reserved.analysis_usage) {
+        setFacilitySettings(prev => ({ ...prev, monthly_analysis_count: reserved.analysis_usage.monthly_analysis_count, analysis_month: reserved.analysis_usage.analysis_month }));
+      }
+      setProgress(100);
+      if (!isQuick) {
+        const record = { date: new Date().toISOString(), score: resultData.score, summary: resultData.summary, issues: resultData.issues, exercises: resultData.exercises };
+        const saved = await saveAnalysis(patientId, effectiveFacilityId, record, resultData);
+        if (!saved && reserved.analysis_usage) {
+          // 保存できなかったら回数を戻す
+          quotaCall("release", { month: reserved.analysis_usage.analysis_month, nextCount: reserved.analysis_usage.monthly_analysis_count }).catch(() => {});
         }
-        if (extracted.length===0) throw new Error("フレームを抽出できませんでした");
-        setFrames(extracted);
-        setProgressLabel("AIが歩行を解析中...");
-        setPhase("analyzing");
-        // プロンプトはサーバー側で組み立てる。ここからは画像と利用者IDだけ送る
-        const resp = await fetch("/api/analyze",{
-          method:"POST",
-          headers:{
-            "Content-Type":"application/json",
-            "Authorization": session ? `Bearer ${session.access_token}` : "",
-          },
-          body:JSON.stringify({
-            frames: extracted.map(f=>({time:f.time, data:f.b64})),
-            patientId: isQuick ? null : patientId,
-          }),
-        });
-        setProgress(90);
-        const data = await resp.json();
-        if (data.error) throw new Error(typeof data.error==="string" ? data.error : (data.error.message||"APIエラー"));
-        if (data.analysis_usage) setFacilitySettings(prev => ({ ...prev, monthly_analysis_count: data.analysis_usage.monthly_analysis_count, analysis_month: data.analysis_usage.analysis_month }));
-        const raw = (data.content||[]).map(b=>b.text||"").join("");
-        const parsed = JSON.parse(raw.replace(/```json|```/g,"").trim());
-        setProgress(100);
-        await new Promise(r=>setTimeout(r,300));
-        // スコアはAIの採点結果をそのまま使用します（安全性のため、強制的な底上げは行いません）
-        const parsedFixed = { ...parsed, summary: fixTerms(parsed.summary), progress: fixTerms(parsed.progress), aids: parsed.aids ? { ...parsed.aids, detected: (parsed.aids.detected||[]).map(fixTerms), usage: fixTerms(parsed.aids.usage), recommendation: fixTerms(parsed.aids.recommendation) } : parsed.aids, gait: parsed.gait ? Object.fromEntries(Object.entries(parsed.gait).map(([k,v])=>[k,fixTerms(v)])) : parsed.gait, issues: (parsed.issues||[]).map(iss=>({...iss, title:fixTerms(iss.title), detail:fixTerms(iss.detail)})), exercises: (parsed.exercises||[]).map(ex=>({...ex, name:fixTerms(ex.name), target:fixTerms(ex.target), effect:fixTerms(ex.effect), steps:(ex.steps||[]).map(fixTerms)})), lifestyle: (parsed.lifestyle||[]).map(fixTerms) };
-        if (!isQuick) {
-          const record = { date:new Date().toISOString(), score:parsedFixed.score, summary:parsedFixed.summary, issues:parsedFixed.issues, exercises:parsedFixed.exercises };
-          const saved = await saveAnalysis(patientId, effectiveFacilityId, record, parsedFixed);
-          setSaveWarning(saved ? null : "解析結果を保存できませんでした。この画面の結果は履歴に残りません。通信状態を確認して、必要なら再解析してください。");
-          // 回数カウントはサーバー側で加算済み（analysis_usageで画面に反映）
-          const newHistory = await getPatientHistory(patientId);
-          setPatientHistory(newHistory);
-          setActiveTab(newHistory.length>1?"compare":"gait");
-        } else {
-          setPatientHistory([]);
-          setActiveTab("gait");
-        }
-        setResult(parsedFixed);
-        setPhase("result");
-      } finally { vid.src=""; document.body.removeChild(vid); }
-    } catch(e) { console.error(e); setError("エラー: "+e.message); setPhase("upload"); }
+        setSaveWarning(saved ? null : "解析結果を保存できませんでした。この画面の結果は履歴に残りません。通信状態を確認して、必要なら再解析してください。");
+        const newHistory = await getPatientHistory(patientId);
+        setPatientHistory(newHistory);
+        setActiveTab(newHistory.length > 1 ? "compare" : "gait");
+      } else {
+        setPatientHistory([]);
+        setActiveTab("gait");
+      }
+      setResult(resultData);
+      setPhase("result");
+    } catch (e) {
+      console.error(e);
+      setError("エラー: " + e.message);
+      setPhase("upload");
+    }
   };
 
   const restart = async () => {
@@ -1561,7 +1550,7 @@ const loadFacilitySettings = async (facilityId) => {
     const allChecked = Object.values(checks).every(Boolean);
     const ITEMS = [
       {key:"c1",label:"撮影される本人（または法定代理人）の同意を得ています",note:"認知症・未成年の場合は家族・後見人などの代理同意が必要です",imp:true},
-      {key:"c2",label:"動画に映った画像がAI解析のためAnthropicのサーバーに送信されることを理解しています",note:"Anthropicのプライバシーポリシーが適用されます",imp:true},
+      {key:"c2",label:"歩行動画はこの端末の中だけで解析され、外部に送信されないことを理解しています",note:"保存されるのは解析結果（数値と文章）だけです",imp:true},
       {key:"c3",label:"取得した動画・解析結果は目的外に利用しません",note:"第三者への無断提供・SNSへの無断投稿などは行いません",imp:true},
       {key:"c4",label:"本アプリの解析結果は参考情報であり、医療診断の代替ではないことを理解しています",note:"強い不安がある場合は医療機関・理学療法士にご相談ください",imp:false},
     ];
@@ -1606,7 +1595,7 @@ const loadFacilitySettings = async (facilityId) => {
           </div>
           <div style={{borderTop:`${C.borderW} solid ${C.border}`,padding:"12px 16px",flexShrink:0,background:C.panel}}>
             <div style={{background:C.surface,border:`${C.borderW} solid ${C.border}`,borderRadius:10,padding:"10px 12px",marginBottom:12,fontSize:11,color:C.muted,lineHeight:1.6}}>
-              📄 Anthropicのプライバシーポリシー：<a href="https://www.anthropic.com/privacy" target="_blank" rel="noopener noreferrer" style={{color:C.accent,marginLeft:4}}>anthropic.com/privacy</a>
+              📄 歩行動画は端末内で解析され、外部に送信されません。保存されるのは解析結果だけです。
             </div>
             <button onClick={()=>allChecked&&setPhase("userSelect")} disabled={!allChecked} style={{width:"100%",padding:"12px",background:allChecked?`linear-gradient(135deg,${C.accent},${C.accentDim})`:C.border,border:"none",borderRadius:10,color:allChecked?C.bgSolid:C.muted,fontSize:14,fontWeight:700,cursor:allChecked?"pointer":"not-allowed",transition:"all 0.2s",fontFamily:C.font,boxShadow:allChecked?`0 4px 20px ${C.accent}33`:"none"}}>
               {allChecked?"同意して次へ →":`あと ${Object.values(checks).filter(v=>!v).length} 項目確認`}
@@ -2268,7 +2257,7 @@ const loadFacilitySettings = async (facilityId) => {
             </div>
           );
         })()}
-        {error&&<div style={{background:C.red+"18",border:`1px solid ${C.red}33`,borderRadius:10,padding:"10px 14px",marginBottom:16,fontSize:13,color:C.red}}>⚠️ {error}</div>}
+        {error&&<div style={{background:C.red+"18",border:`1px solid ${C.red}33`,borderRadius:10,padding:"10px 14px",marginBottom:16,fontSize:13,color:C.red,whiteSpace:"pre-line",lineHeight:1.7}}>⚠️ {error}</div>}
 
         {/* 検索ボックス */}
         {patients.length>0&&(
@@ -2456,8 +2445,8 @@ const isOverdue = daysSinceLastMeasurement !== null && daysSinceLastMeasurement 
             <div style={{display:"flex",gap:10,alignItems:"flex-start"}}><span style={{fontSize:18,flexShrink:0}}>⚠️</span><div style={{fontSize:12,color:C.mutedLight,lineHeight:1.7}}>スマホを横に動かしながら撮ると解析精度が下がります。<br/><span style={{color:C.text,fontWeight:600}}>スマホを固定して、人が画面を横切るのを待つ</span>のがコツです。</div></div>
           </div>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
-            <div style={{background:C.red+"0e",border:`1px solid ${C.red}33`,borderRadius:10,padding:"12px"}}><div style={{fontSize:11,fontWeight:700,color:C.red,marginBottom:6}}>✗ NG</div>{["スマホを横に動かして人を追う","斜め前・後ろから撮影","近すぎて全身が入らない"].map(t=><div key={t} style={{fontSize:11,color:C.mutedLight,lineHeight:1.7}}>• {t}</div>)}</div>
-            <div style={{background:C.accent+"0e",border:`1px solid ${C.accent}33`,borderRadius:10,padding:"12px"}}><div style={{fontSize:11,fontWeight:700,color:C.accent,marginBottom:6}}>✓ OK</div>{["壁や棚にスマホを立てかける","真横から全身を収める","5〜8m離れて広めに構える"].map(t=><div key={t} style={{fontSize:11,color:C.mutedLight,lineHeight:1.7}}>• {t}</div>)}</div>
+            <div style={{background:C.red+"0e",border:`1px solid ${C.red}33`,borderRadius:10,padding:"12px"}}><div style={{fontSize:11,fontWeight:700,color:C.red,marginBottom:6}}>✗ NG</div>{["スマホを横に動かして人を追う","斜め前・後ろから撮影","近すぎて頭や足先が切れる","手すりで脚が隠れる"].map(t=><div key={t} style={{fontSize:11,color:C.mutedLight,lineHeight:1.7}}>• {t}</div>)}</div>
+            <div style={{background:C.accent+"0e",border:`1px solid ${C.accent}33`,borderRadius:10,padding:"12px"}}><div style={{fontSize:11,fontWeight:700,color:C.accent,marginBottom:6}}>✓ OK</div>{["壁や棚にスマホを立てかける","真横から頭から足先まで全身を収める","5〜8m離れて広めに構える","5秒以上、明るい場所で撮る"].map(t=><div key={t} style={{fontSize:11,color:C.mutedLight,lineHeight:1.7}}>• {t}</div>)}</div>
           </div>
         </div>
       </div></div>
@@ -2473,7 +2462,7 @@ const isOverdue = daysSinceLastMeasurement !== null && daysSinceLastMeasurement 
       </div>
       {frames.length>0&&(<div style={{marginBottom:20,display:"flex",gap:6,justifyContent:"center",flexWrap:"wrap"}}>{frames.map((f,i)=>(<div key={i} style={{border:`1px solid ${C.accent}55`,borderRadius:6,overflow:"hidden"}}><img src={`data:image/jpeg;base64,${f.b64}`} alt="" style={{display:"block",width:64,height:42,objectFit:"cover"}}/></div>))}</div>)}
       <div style={{fontSize:17,fontWeight:700,marginBottom:8}}>{progressLabel}</div>
-      <div style={{color:C.muted,fontSize:13}}>{phase==="extracting"?`${frames.length} フレーム抽出済み`:"AIが歩行パターンを評価中..."}</div>
+      <div style={{color:C.muted,fontSize:13}}>"動画はこの端末の中だけで解析しています"</div>
     </div></div>
   );
 
@@ -2517,7 +2506,7 @@ const isOverdue = daysSinceLastMeasurement !== null && daysSinceLastMeasurement 
         </div>
         {activeTab==="compare"&&(<div><ComparePanel current={result} prev={prevRecord}/>
         {patientHistory.length>1&&(<div style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:14,padding:"16px 18px",marginBottom:10}}><div style={{fontSize:11,color:C.muted,letterSpacing:2,marginBottom:4}}>歩行指標の推移</div><GaitMetricsHistoryChart history={patientHistory}/></div>)}{patientHistory.length>2&&(<div style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:14,padding:"16px 18px"}}><div style={{fontSize:11,color:C.muted,letterSpacing:2,marginBottom:10}}>測定履歴</div>{patientHistory.slice(0,5).map((h,i)=>(<div key={i} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 0",borderBottom:i<Math.min(patientHistory.length,5)-1?`${C.borderW} solid ${C.border}`:"none"}}><div style={{fontSize:11,color:C.muted,width:80,flexShrink:0}}>{formatDate(h.date)}</div><div style={{fontWeight:700,color:h.score>=75?C.accent:h.score>=50?C.amber:C.red,fontFamily:"'Space Mono',monospace",width:36}}>{h.score}</div><div style={{fontSize:12,color:C.mutedLight,flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{h.summary}</div></div>))}</div>)}</div>)}
-        {activeTab==="gait"&&result.gait&&(<div>{result.aids&&(<div style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:14,padding:"16px 18px",marginBottom:10}}><div style={{fontSize:11,color:C.muted,letterSpacing:2,marginBottom:12}}>補助具・手すり</div><div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:result.aids.usage||result.aids.recommendation?12:0}}>{result.aids.detected&&result.aids.detected.length>0?result.aids.detected.map((a,i)=><span key={i} style={{background:C.blue+"1a",border:`1px solid ${C.blue}44`,color:C.blue,borderRadius:100,padding:"4px 12px",fontSize:12,fontWeight:700}}>🦯 {fixTerms(a)}</span>):<span style={{background:C.accent+"1a",border:`1px solid ${C.accent}33`,color:C.accent,borderRadius:100,padding:"4px 12px",fontSize:12,fontWeight:700}}>✓ 補助具なし</span>}</div>{result.aids.usage&&<div style={{background:C.surface,borderRadius:8,padding:"10px 12px",fontSize:12,color:C.text,lineHeight:1.6,marginBottom:8,borderLeft:`3px solid ${C.blue}`}}><span style={{color:C.mutedLight,fontSize:11,display:"block",marginBottom:3}}>使い方の評価</span>{fixTerms(result.aids.usage)}</div>}{result.aids.recommendation&&<div style={{background:C.amber+"0f",borderRadius:8,padding:"10px 12px",fontSize:12,color:C.text,lineHeight:1.6,borderLeft:`3px solid ${C.amber}`}}><span style={{color:C.amber,fontSize:11,display:"block",marginBottom:3}}>💡 アドバイス</span>{fixTerms(result.aids.recommendation)}</div>}</div>)}{result.gait.speed&&<div style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:14,padding:"16px 18px",marginBottom:10}}><div style={{fontSize:11,color:C.muted,letterSpacing:2,marginBottom:10}}>歩行速度</div><div style={{fontSize:28,fontWeight:900,color:C.accent,fontFamily:"'Space Mono',monospace"}}>{result.gait.speed}</div>{result.gait.speedComment&&<div style={{marginTop:8,fontSize:13,color:C.text,lineHeight:1.6}}>{result.gait.speedComment}</div>}</div>}<div style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:14,padding:"20px 18px"}}><div style={{fontSize:11,color:C.muted,letterSpacing:2,marginBottom:16}}>GAIT METRICS</div><GaitRadarChart gait={result.gait}/></div></div>)}
+        {activeTab==="gait"&&result.gait&&(<div>{result.aids&&(<div style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:14,padding:"16px 18px",marginBottom:10}}><div style={{fontSize:11,color:C.muted,letterSpacing:2,marginBottom:12}}>補助具・手すり</div><div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:result.aids.usage||result.aids.recommendation?12:0}}>{result.aids.detected&&result.aids.detected.length>0?result.aids.detected.map((a,i)=><span key={i} style={{background:C.blue+"1a",border:`1px solid ${C.blue}44`,color:C.blue,borderRadius:100,padding:"4px 12px",fontSize:12,fontWeight:700}}>🦯 {fixTerms(a)}</span>):<span style={{background:C.accent+"1a",border:`1px solid ${C.accent}33`,color:C.accent,borderRadius:100,padding:"4px 12px",fontSize:12,fontWeight:700}}>{result.method==="mediapipe"?"補助具は未判定":"✓ 補助具なし"}</span>}</div>{result.aids.usage&&<div style={{background:C.surface,borderRadius:8,padding:"10px 12px",fontSize:12,color:C.text,lineHeight:1.6,marginBottom:8,borderLeft:`3px solid ${C.blue}`}}><span style={{color:C.mutedLight,fontSize:11,display:"block",marginBottom:3}}>使い方の評価</span>{fixTerms(result.aids.usage)}</div>}{result.aids.recommendation&&<div style={{background:C.amber+"0f",borderRadius:8,padding:"10px 12px",fontSize:12,color:C.text,lineHeight:1.6,borderLeft:`3px solid ${C.amber}`}}><span style={{color:C.amber,fontSize:11,display:"block",marginBottom:3}}>💡 アドバイス</span>{fixTerms(result.aids.recommendation)}</div>}</div>)}{result.gait.speed&&<div style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:14,padding:"16px 18px",marginBottom:10}}><div style={{fontSize:11,color:C.muted,letterSpacing:2,marginBottom:10}}>歩行速度</div><div style={{fontSize:28,fontWeight:900,color:C.accent,fontFamily:"'Space Mono',monospace"}}>{result.gait.speed}</div>{result.gait.speedComment&&<div style={{marginTop:8,fontSize:13,color:C.text,lineHeight:1.6}}>{result.gait.speedComment}</div>}</div>}{result.measured&&(<div style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:14,padding:"16px 18px",marginBottom:10}}><div style={{fontSize:11,color:C.muted,letterSpacing:2,marginBottom:12}}>実測指標（骨格解析）</div>{[["歩くリズム",result.measured.cadenceStepsPerMin!=null?`1分間に${Math.round(result.measured.cadenceStepsPerMin)}歩`:null],["歩行周期（左/右）",(result.measured.gaitCycleLSec&&result.measured.gaitCycleRSec)?`${result.measured.gaitCycleLSec}秒 / ${result.measured.gaitCycleRSec}秒`:null],["左右ステップ時間の比",result.measured.stepTimeSymmetryRatio!=null?result.measured.stepTimeSymmetryRatio.toFixed(2):null],["膝の曲がる範囲（左/右）",(result.measured.kneeFlexionLDeg&&result.measured.kneeFlexionRDeg)?`${Math.round(result.measured.kneeFlexionLDeg.range)}度 / ${Math.round(result.measured.kneeFlexionRDeg.range)}度`:null],["上体の傾き（平均）",result.measured.trunkLeanDeg?`${Math.round(result.measured.trunkLeanDeg.mean)}度`:null],["歩幅（脚の長さ比）",result.measured.relativeStepLengthLegRatio!=null?result.measured.relativeStepLengthLegRatio.toFixed(2):null]].filter(([,v])=>v).map(([l,v])=>(<div key={l} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"6px 0",borderBottom:`${C.borderW} solid ${C.border}`}}><span style={{color:C.mutedLight}}>{l}</span><span style={{color:C.text,fontWeight:700}}>{v}</span></div>))}<div style={{fontSize:11,color:C.muted,marginTop:10,lineHeight:1.6}}>数値は骨格の動きからの実測値です。撮影条件により誤差が出るため、同じ条件で撮って変化を見る使い方をおすすめします。</div></div>)}<div style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:14,padding:"20px 18px"}}><div style={{fontSize:11,color:C.muted,letterSpacing:2,marginBottom:16}}>GAIT METRICS</div><GaitRadarChart gait={result.gait}/></div></div>)}
         {activeTab==="issues"&&(<div style={{display:"flex",flexDirection:"column",gap:8}}>{(result.issues||[]).map((issue,i)=>(<div key={i} style={{background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"14px 16px"}}><div style={{display:"flex",alignItems:"flex-start",gap:4,marginBottom:6}}><SeverityDot s={issue.severity}/><span style={{fontWeight:700,fontSize:14}}>{issue.title}</span></div><p style={{margin:0,fontSize:13,color:C.mutedLight,lineHeight:1.65,paddingLeft:13}}>{issue.detail}</p></div>))}</div>)}
         {activeTab==="exercises"&&(<div>{patientHistory.length>1&&<div style={{fontSize:11,color:C.muted,marginBottom:10,background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:8,padding:"8px 12px"}}>💬 前回の体操履歴をもとに進捗に合わせた内容を提案しています</div>}{(result.exercises||[]).map((ex,i)=><ExerciseCard key={i} ex={ex} idx={i}/>)}</div>)}
         {activeTab==="lifestyle"&&(<div style={{display:"flex",flexDirection:"column",gap:8}}>{(result.lifestyle||[]).map((tip,i)=>(<div key={i} style={{display:"flex",gap:12,alignItems:"flex-start",background:C.panel,border:`${C.borderW} solid ${C.border}`,borderRadius:12,padding:"14px 16px"}}><span style={{width:26,height:26,borderRadius:8,background:C.accent+"1a",color:C.accent,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:900,fontSize:12,flexShrink:0}}>{i+1}</span><p style={{margin:0,fontSize:13,color:C.text,lineHeight:1.7}}>{tip}</p></div>))}</div>)}
