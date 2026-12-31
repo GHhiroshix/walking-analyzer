@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { supabase } from "./supabase.js";
 import { assessQuality, computeGaitMetrics, buildRuleBasedResult } from "./gaitMetrics.mjs";
 import { analyzeVideoPose } from "./poseAnalysis.js";
+import { postJsonWithAuthRetry, isAuthErrorResponse } from "./sessionToken.mjs";
 
 // メールアドレス入力の正規化: 全角英数字・全角記号を半角にし、
 // 前後およびアドレス内の空白（半角・全角）を取り除く。
@@ -1155,6 +1156,8 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s);
       if (event === "PASSWORD_RECOVERY") { setRecoveryMode(true); setPhase("login"); return; }
+      // トークンの自動更新では画面を戻さない（同意画面へ跳ね返るのを防ぐ）
+      if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") return;
       if (s) { setPhase("consent"); initUserData(s.user.id, s.user.email); } else { setPhase("login"); }
     });
     supabase.auth.getSession().then(({ data: { session: s } }) => {
@@ -1221,22 +1224,28 @@ const loadFacilitySettings = async (facilityId) => {
     }
     setPhase("extracting"); setProgress(0); setError(null); setFrames([]);
     const quotaCall = async (action, extra = {}) => {
-      const resp = await fetch("/api/analyze", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": session ? `Bearer ${session.access_token}` : "",
-        },
-        body: JSON.stringify({ action, patientId: isQuick ? null : patientId, ...extra }),
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok || data.error) throw new Error(typeof data.error === "string" ? data.error : `解析の確認に失敗しました（サーバーエラー ${resp.status}）。しばらく待ってから再度お試しください。`);
+      // 画面のstateに残った古いトークンではなく、その都度セッションを確認し、
+      // 期限が近ければ更新してから送る。ログイン無効が返ったら1回だけ更新して再試行。
+      const { status, ok, data } = await postJsonWithAuthRetry(
+        supabase.auth, fetch, "/api/analyze",
+        { action, patientId: isQuick ? null : patientId, ...extra }
+      );
+      if (!ok || data.error) {
+        const err = new Error(typeof data.error === "string" ? data.error : `解析の確認に失敗しました（サーバーエラー ${status}）。しばらく待ってから再度お試しください。`);
+        if (isAuthErrorResponse(status, data)) err.authExpired = true;
+        throw err;
+      }
       return data;
+    };
+    const stageError = (label) => (e) => {
+      const err = new Error(label + ": " + e.message);
+      if (e.authExpired) err.authExpired = true;
+      throw err;
     };
     try {
       // 1. サーバー側で承認・回数を確認（この時点では回数は増えない）
       setProgressLabel("解析の可否を確認中...");
-      await quotaCall("check").catch(e => { throw new Error("承認・回数の確認で失敗しました: " + e.message); });
+      await quotaCall("check").catch(stageError("承認・回数の確認で失敗しました"));
 
       // 2. ブラウザ内で骨格解析（動画は外に出さない）
       setProgressLabel("骨格を解析中...（初回はモデルの読み込みに時間がかかります）");
@@ -1264,7 +1273,7 @@ const loadFacilitySettings = async (facilityId) => {
       setProgressLabel("結果をまとめています...");
       setProgress(90);
       const resultData = buildRuleBasedResult(metrics, quality, patientHistory);
-      const reserved = await quotaCall("reserve").catch(e => { throw new Error("回数の予約で失敗しました: " + e.message); });
+      const reserved = await quotaCall("reserve").catch(stageError("回数の予約で失敗しました"));
       if (reserved.analysis_usage) {
         setFacilitySettings(prev => ({ ...prev, monthly_analysis_count: reserved.analysis_usage.monthly_analysis_count, analysis_month: reserved.analysis_usage.analysis_month }));
       }
@@ -1292,6 +1301,14 @@ const loadFacilitySettings = async (facilityId) => {
       setPhase("result");
     } catch (e) {
       console.error(e);
+      if (e.authExpired) {
+        // 更新しても駄目な場合は、古いログイン情報を消して再ログインへ誘導する
+        try { await supabase.auth.signOut({ scope: "local" }); } catch { /* 消せなくてもログイン画面へ */ }
+        setSession(null);
+        setAuthError("ログインの有効期限が切れました。再度ログインしてください。");
+        setPhase("login");
+        return;
+      }
       setError("エラー: " + e.message);
       setPhase("upload");
     }

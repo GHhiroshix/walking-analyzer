@@ -160,7 +160,7 @@ export default async function handler(req, res) {
     stage = 'ログイン確認';
     const { data: userData, error: userError } = await supabase.auth.getUser(token);
     if (userError || !userData || !userData.user) {
-      return res.status(403).json({ error: 'ログイン情報が無効です。再度ログインしてください。' });
+      return res.status(401).json({ error: 'ログイン情報が無効です。再度ログインしてください。' });
     }
     stage = '施設の特定';
     const facilityId = await resolveFacilityId(supabase, userData.user);
