@@ -342,7 +342,16 @@ async function resetLoginFailure(email) {
 
 function toBase64(canvas) { return canvas.toDataURL("image/jpeg", 0.75).split(",")[1]; }
 function formatTime(s) { return `${Math.floor(s/60).toString().padStart(2,"0")}:${Math.floor(s%60).toString().padStart(2,"0")}`; }
-function formatDate(iso) { const d = new Date(iso); return `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,"0")}/${String(d.getDate()).padStart(2,"0")}`; }
+function formatDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,"0")}/${String(d.getDate()).padStart(2,"0")}`;
+}
+// 測定回数の表示（未設定・0回をそのまま出さない）
+function formatMeasureLabel(measureNo, fallback = "初回測定") {
+  return Number.isFinite(measureNo) && measureNo > 0 ? `${measureNo}回目` : fallback;
+}
 // ベビーカー→歩行器 強制置換
 function fixTerms(text) {
   if (!text) return text;
@@ -360,7 +369,7 @@ function escapeHtml(v) {
 }
 
 // ── 印刷HTML生成（共通関数）──────────────────────────────────────────────────
-function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
+function buildPrintHTML({ patientName, measureNo, measureLabel, dateStr, result }) {
   const sc = printScoreColor(result.score);
   const scBg = result.score >= 75 ? "#e8f5ee" : result.score >= 50 ? "#fff4e5" : "#fdecea";
 
@@ -392,8 +401,8 @@ function buildPrintHTML({ patientName, measureNo, dateStr, result }) {
       <div style="font-size:26px;font-weight:900;color:#1a1a1a;">${escapeHtml(patientName)}</div>
     </div>
     <div style="text-align:right;font-size:12px;color:#666;line-height:1.8;">
-      <div>${escapeHtml(dateStr)}</div>
-      <div>${escapeHtml(measureNo)}回目の測定</div>
+      ${dateStr ? `<div>${escapeHtml(dateStr)}</div>` : ""}
+      ${Number.isFinite(measureNo) && measureNo > 0 ? `<div>${escapeHtml(measureNo)}回目の測定</div>` : (measureLabel ? `<div>${escapeHtml(measureLabel)}</div>` : "")}
     </div>
   </div>`;
 
@@ -749,7 +758,7 @@ function GaitMetricsHistoryChart({ history }) {
         {validItems.map((h,i) => {
           const x = pad+(i/(validItems.length-1))*(cW-pad*2);
           const d = h.date ? new Date(h.date) : null;
-          const label = d ? `${d.getMonth()+1}/${d.getDate()}` : "";
+          const label = d && !Number.isNaN(d.getTime()) ? `${d.getMonth()+1}/${d.getDate()}` : "";
           return <text key={i} x={x} y={cH-4} textAnchor="middle" fontSize="7" fill="rgba(255,255,255,0.35)">{label}</text>;
         })}
       </svg>
@@ -1070,6 +1079,7 @@ function scoreDiff(cur, prev) { const d = cur - prev; if (d > 0) return { label:
   const [progress, setProgress] = useState(0);
   const [progressLabel, setProgressLabel] = useState("");
   const [result, setResult] = useState(null);
+  const [resultMeta, setResultMeta] = useState(null); // 結果画面の見出し用（測定回数・測定日・クイック解析かどうか）
   const [activeTab, setActiveTab] = useState("gait");
   const [error, setError] = useState(null);
   const [dragOver, setDragOver] = useState(false);
@@ -1259,8 +1269,12 @@ const loadFacilitySettings = async (facilityId) => {
         setFacilitySettings(prev => ({ ...prev, monthly_analysis_count: reserved.analysis_usage.monthly_analysis_count, analysis_month: reserved.analysis_usage.analysis_month }));
       }
       setProgress(100);
+      const measuredAt = new Date().toISOString();
+      // 見出しは履歴の有無に頼らず、解析時点の回数・日付で出す
+      // （クイック解析は履歴が空、保存失敗時は履歴に今回分が入らないため）
+      setResultMeta({ isQuick, measureNo: isQuick ? null : patientHistory.length + 1, date: measuredAt });
       if (!isQuick) {
-        const record = { date: new Date().toISOString(), score: resultData.score, summary: resultData.summary, issues: resultData.issues, exercises: resultData.exercises };
+        const record = { date: measuredAt, score: resultData.score, summary: resultData.summary, issues: resultData.issues, exercises: resultData.exercises };
         const saved = await saveAnalysis(patientId, effectiveFacilityId, record, resultData);
         if (!saved && reserved.analysis_usage) {
           // 保存できなかったら回数を戻す
@@ -1286,7 +1300,7 @@ const loadFacilitySettings = async (facilityId) => {
   const restart = async () => {
     setPhase("userSelect");
     if (videoUrl) URL.revokeObjectURL(videoUrl);
-    setVideoUrl(null); setFrames([]); setResult(null);
+    setVideoUrl(null); setFrames([]); setResult(null); setResultMeta(null);
     setError(null); setSaveWarning(null); setProgress(0); setActiveTab("gait"); setCurrentFrame(0);
     setTapTargetX(null);
     tapTargetXRef.current = null;
@@ -1308,7 +1322,7 @@ const loadFacilitySettings = async (facilityId) => {
             <div key={f.facility_id} style={{padding:14,border:`${C.borderW} solid ${C.border}`,borderRadius:10,marginBottom:10,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
               <div>
                 <div style={{color:C.text,fontSize:13}}>{f.facility_id}</div>
-                <div style={{color:C.muted,fontSize:11,marginTop:4}}>登録日: {new Date(f.created_at).toLocaleDateString("ja-JP")}</div>
+                <div style={{color:C.muted,fontSize:11,marginTop:4}}>登録日: {formatDate(f.created_at)}</div>
               </div>
               <button onClick={()=>approveFacility(f.facility_id)} style={{padding:"8px 16px",background:`linear-gradient(135deg,${C.accent},${C.accentDim})`,border:"none",borderRadius:8,color:C.bgSolid,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:C.font}}>承認する</button>
             </div>
@@ -1613,7 +1627,7 @@ const loadFacilitySettings = async (facilityId) => {
     const handleHistoryPrint = () => {
       const html = buildPrintHTML({
         patientName: historyPatient.name,
-        measureNo: (historyPatient.history||[]).findIndex(x=>x.id===h.id) + 1,
+        measureNo: (() => { const hist = historyPatient.history || []; const idx = hist.findIndex(x=>x.id===h.id); return idx >= 0 ? hist.length - idx : null; })(),
         dateStr: formatDate(h.date),
         result: h,
       });
@@ -2092,7 +2106,7 @@ const loadFacilitySettings = async (facilityId) => {
                 {facilityGaitData.map((d,i)=>{
                   const x=pad+(i/(facilityGaitData.length-1))*(cW-pad*2);
                   const dt=new Date(d.date);
-                  return <text key={i} x={x} y={cH-4} textAnchor="middle" fontSize="7" fill="rgba(255,255,255,0.35)">{`${dt.getMonth()+1}/${dt.getDate()}`}</text>;
+                  return <text key={i} x={x} y={cH-4} textAnchor="middle" fontSize="7" fill="rgba(255,255,255,0.35)">{Number.isNaN(dt.getTime()) ? "" : `${dt.getMonth()+1}/${dt.getDate()}`}</text>;
                 })}
               </svg>
               <div style={{display:"flex",flexWrap:"wrap",gap:"6px 12px",marginTop:8}}>
@@ -2470,11 +2484,15 @@ const isOverdue = daysSinceLastMeasurement !== null && daysSinceLastMeasurement 
   if (phase==="result" && result) {
     const prevRecord = patientHistory.length>1 ? patientHistory[1] : null;
     const tabs = [...(patientHistory.length>1?[{id:"compare",label:"比較",icon:"📈"}]:[]),{id:"gait",label:"歩行指標",icon:"📊"},{id:"issues",label:"課題",icon:"⚠️"},{id:"exercises",label:"体操",icon:"🏃"},{id:"lifestyle",label:"生活",icon:"💡"}];
+    const headingMeasureNo = resultMeta?.measureNo ?? (patientHistory.length || null);
+    const headingDate = resultMeta?.date || patientHistory[0]?.date || new Date().toISOString();
+    const headingLabel = resultMeta?.isQuick ? "クイック解析" : formatMeasureLabel(headingMeasureNo);
     const handleResultPrint = () => {
       const html = buildPrintHTML({
         patientName,
-        measureNo: patientHistory.length,
-        dateStr: formatDate(patientHistory[0]?.date),
+        measureNo: resultMeta?.isQuick ? null : headingMeasureNo,
+        measureLabel: headingLabel,
+        dateStr: formatDate(headingDate),
         result,
       });
       openPrintWindow(html);
@@ -2491,7 +2509,7 @@ const isOverdue = daysSinceLastMeasurement !== null && daysSinceLastMeasurement 
         <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:16}}>
           <div style={{width:28,height:28,borderRadius:"50%",background:C.accent+"1a",border:`1px solid ${C.accent}33`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:14}}>👤</div>
           <span style={{fontWeight:700,color:C.text}}>{patientName}</span>
-          <span style={{fontSize:11,color:C.muted}}>— {patientHistory.length}回目 / {formatDate(patientHistory[0]?.date)}</span>
+          <span style={{fontSize:11,color:C.muted}}>— {headingLabel} / {formatDate(headingDate)}</span>
         </div>
         {saveWarning&&<div style={{background:C.red+"18",border:`1px solid ${C.red}33`,borderRadius:10,padding:"10px 14px",marginBottom:12,fontSize:13,color:C.red,lineHeight:1.6}}>⚠️ {saveWarning}</div>}
 
@@ -2585,7 +2603,7 @@ function ShareGaitChart({ history }) {
         {validItems.map((h,i) => {
           const x = pad+(i/(validItems.length-1))*(cW-pad*2);
           const d = h.date ? new Date(h.date) : null;
-          const label = d ? `${d.getMonth()+1}/${d.getDate()}` : "";
+          const label = d && !Number.isNaN(d.getTime()) ? `${d.getMonth()+1}/${d.getDate()}` : "";
           return <text key={i} x={x} y={cH-4} textAnchor="middle" fontSize="7" fill="rgba(0,0,0,0.5)">{label}</text>;
         })}
       </svg>
